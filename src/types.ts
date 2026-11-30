@@ -16,6 +16,7 @@ export interface ProjectPhase {
 
 export interface ReleaseData {
   id: number;
+  /** The Go-live phase's date (derived in the app, not stored). */
   releaseDate: string;
   name: string;
   type: string;
@@ -33,13 +34,19 @@ export interface ReleaseData {
   actionItems?: ActionItem[];
 }
 
+export type ActionItemStatus = 'todo' | 'in_progress' | 'blocked' | 'done';
+
 export interface ActionItem {
   id: string;
   text: string;
   owner: string;
-  /** yyyy-MM-dd, may be empty */
+  /** Optional first day (yyyy-MM-dd); empty = a one-day item on `due`. */
+  start?: string;
+  /** End / due date (yyyy-MM-dd), may be empty */
   due: string;
   done: boolean;
+  /** todo | in_progress | blocked | done — `done` is true exactly when status is 'done'. */
+  status?: ActionItemStatus;
   /** project_phases.id as a string, or '' for items not tied to a phase. */
   phase?: string;
 }

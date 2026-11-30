@@ -117,6 +117,15 @@ export const PHASE_COLORS: Record<string, { label: string; bg: string; hex: stri
 
 export const phaseColor = (key: string) => PHASE_COLORS[key] ?? PHASE_COLORS.slate;
 
+/** Go-live phases are drawn as a finish line (checkered end + flag). Matched by name: "Go-live", "Go live", "GoLive". */
+export const isGoLivePhase = (p: { name: string }) => /^\s*go[\s-]*live\b/i.test(p.name);
+
+/** The project's Go-live phase — its date is the release date. */
+export const findGoLivePhase = <P extends { name: string }>(phases: P[]) => phases.find(isGoLivePhase);
+
+/** Go-live day: the phase's end, or its start when there is no end. '' when unset. */
+export const goLiveDate = (p?: { start: string; end: string }) => (p ? p.end || p.start : '');
+
 /** Next palette colour not yet used by the project (cycles when all are taken). */
 export function nextPhaseColor(phases: Pick<ProjectPhase, 'color'>[]): string {
   const keys = Object.keys(PHASE_COLORS);
@@ -170,11 +179,12 @@ export function deriveWorkSpan(phases: Pick<ProjectPhase, 'start' | 'end'>[]): {
 export const phaseMd = (p: Pick<ProjectPhase, 'start' | 'end' | 'md' | 'autoMd'>) =>
   p.autoMd && p.start && p.end ? countWorkingDays(p.start, p.end) : Number(p.md) || 0;
 
-/** Fills in each phase's effective MD and the project's totalMd / firstWorkDate / lastWorkDate. */
+/** Fills in each phase's effective MD and the project's totalMd / releaseDate (Go-live) / firstWorkDate / lastWorkDate. */
 export function withDerivedTotals<T extends ReleaseData>(r: T): T {
   const phases = r.phases.map(p => ({ ...p, md: phaseMd(p) }));
   const totalMd = Math.round(phases.reduce((sum, p) => sum + p.md, 0) * 100) / 100;
-  return { ...r, phases, totalMd, ...deriveWorkSpan(phases) };
+  const releaseDate = goLiveDate(findGoLivePhase(phases));
+  return { ...r, phases, totalMd, releaseDate, ...deriveWorkSpan(phases) };
 }
 
 /** Earliest and latest date a project touches, for date-range filtering. */
@@ -205,3 +215,21 @@ export function toImageUrl(url: string): string {
   const id = u.match(/\/d\/([\w-]{10,})/)?.[1] ?? u.match(/[?&]id=([\w-]{10,})/)?.[1];
   return id ? `https://drive.google.com/thumbnail?id=${id}&sz=w2000` : u;
 }
+
+/** Badge colours for project statuses. */
+export const statusColors: Record<string, string> = {
+  'Not Started': 'bg-[#f1f3f4] text-gray-800 border-gray-200',
+  'Requirement': 'bg-[#e9d5ff] text-purple-900 border-purple-300',
+  'Design': 'bg-[#e9d5ff] text-purple-900 border-purple-300',
+  'Development': 'bg-[#fde68a] text-amber-900 border-amber-300',
+  'Testing / UAT': 'bg-[#fde68a] text-amber-900 border-amber-300',
+  'Ready for Release': 'bg-[#bbf7d0] text-green-900 border-green-300',
+  'Ready for Release...': 'bg-[#bbf7d0] text-green-900 border-green-300',
+  'Released': 'bg-[#bbf7d0] text-green-900 border-green-300',
+  'On Hold': 'bg-[#f1f3f4] text-gray-800 border-gray-200',
+  'Cancelled': 'bg-[#fecaca] text-red-900 border-red-300',
+  // Fallbacks for older data variations
+  'Testing/UAT': 'bg-[#fde68a] text-amber-900 border-amber-300',
+  'At Risk': 'bg-orange-200 text-orange-900 border-orange-300',
+  'Delayed': 'bg-red-200 text-red-900 border-red-300',
+};

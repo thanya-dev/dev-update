@@ -11,10 +11,12 @@ interface Props {
   timelineStartDate: Date;
   dayWidth: number;
   onClick?: () => void;
+  /** Hide the date under the marker (when the date is already shown elsewhere, e.g. the plan table). */
+  hideDate?: boolean;
 }
 
 /** Due-date marker on the timeline, styled like the Go-live diamond: centred on the day, date underneath. */
-export function ActionItemMarker({ due, items, timelineStartDate, dayWidth, onClick }: Props) {
+export function ActionItemMarker({ due, items, timelineStartDate, dayWidth, onClick, hideDate = false }: Props) {
   const date = parseISO(due);
   if (!isValid(date)) return null;
 
@@ -49,6 +51,7 @@ export function ActionItemMarker({ due, items, timelineStartDate, dayWidth, onCl
                 <ListTodo className="w-2.5 h-2.5" />
               )}
             </span>
+            {!hideDate && (
             <span
               className={clsx(
                 'absolute top-3 left-1/2 -translate-x-1/2 text-[9px] font-bold whitespace-nowrap pointer-events-none',
@@ -57,6 +60,7 @@ export function ActionItemMarker({ due, items, timelineStartDate, dayWidth, onCl
             >
               {format(date, 'dd MMM yy')}
             </span>
+            )}
           </button>
         </Tooltip.Trigger>
         <Tooltip.Portal>

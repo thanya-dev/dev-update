@@ -6,6 +6,7 @@ import { ContextMenu } from './ContextMenu';
 import clsx from 'clsx';
 import { useDayDrag } from '../hooks/useDayDrag';
 import { toISODate } from '../utils';
+import { FinishFlag } from './FinishFlag';
 
 interface GanttPhaseBarProps {
   name: string;
@@ -20,6 +21,8 @@ interface GanttPhaseBarProps {
   onChange?: (start: string, end: string) => void;
   /** Right-click menu → "Clear dates". */
   onClear?: () => void;
+  /** Draw as a single-day finish flag instead of a bar (Go-live). Dragging moves the day; start = end. */
+  finish?: boolean;
 }
 
 export function GanttPhaseBar({
@@ -33,6 +36,7 @@ export function GanttPhaseBar({
   colorClass,
   onChange,
   onClear,
+  finish = false,
 }: GanttPhaseBarProps) {
   const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
   let start = startDate ? parseISO(startDate) : new Date();
@@ -47,7 +51,15 @@ export function GanttPhaseBar({
     [start, end] = [end, start];
   }
 
+  // A finish flag sits on the phase's last day (its start when there is no end yet).
+  const flagDay = endDate ? end : start;
+
   const { drag, bind } = useDayDrag(dayWidth, (mode, delta) => {
+    if (finish) {
+      const day = toISODate(addDays(flagDay, delta));
+      onChange?.(day, day);
+      return;
+    }
     const [s, e] = applyDelta(start, end, mode, delta);
     onChange?.(toISODate(s), toISODate(e));
   });
@@ -74,6 +86,69 @@ export function GanttPhaseBar({
       );
     }
     return null;
+  }
+
+  if (finish) {
+    const shownDay = drag ? addDays(flagDay, drag.delta) : flagDay;
+    const x = differenceInCalendarDays(shownDay, timelineStartDate) * dayWidth + dayWidth / 2;
+    return (
+      <>
+        <Tooltip.Provider delayDuration={200}>
+          <Tooltip.Root open={drag || menu ? false : undefined}>
+            <Tooltip.Trigger asChild>
+              <div
+                {...(onChange ? bind : {})}
+                onClick={e => e.stopPropagation()}
+                onContextMenu={
+                  onClear
+                    ? e => {
+                        e.preventDefault();
+                        e.stopPropagation();
+                        setMenu({ x: e.clientX, y: e.clientY });
+                      }
+                    : undefined
+                }
+                className={clsx(
+                  'absolute top-1/2 -translate-y-[60%] z-10 select-none touch-none transition-transform hover:scale-110',
+                  onChange ? (drag ? 'cursor-grabbing scale-110' : 'cursor-grab') : 'cursor-help'
+                )}
+                // The flag's pole stands on the middle of the day
+                style={{ left: x - 4 }}
+              >
+                <FinishFlag className="w-6 h-7" />
+                <div className="absolute top-full left-1 -translate-x-1/2 mt-px flex flex-col items-center text-[9px] font-bold leading-tight whitespace-nowrap pointer-events-none">
+                  <span className="text-gray-900">{name}</span>
+                  <span className="text-gray-500">{format(shownDay, 'dd MMM yy')}</span>
+                </div>
+              </div>
+            </Tooltip.Trigger>
+            <Tooltip.Portal>
+              <Tooltip.Content className="bg-gray-900 text-white text-xs px-3 py-2 rounded-md shadow-xl z-50" sideOffset={5}>
+                <div className="space-y-1">
+                  <div className="font-semibold">{name}</div>
+                  <div className="text-gray-300">{format(flagDay, 'EEE d MMM yyyy')}</div>
+                  <div className="text-gray-300">Owner: {owner || 'Unassigned'}</div>
+                  {onChange && (
+                    <div className="text-gray-400 pt-1 border-t border-gray-700">
+                      Drag to move{onClear && ' · right-click to clear'}
+                    </div>
+                  )}
+                </div>
+                <Tooltip.Arrow className="fill-gray-900" />
+              </Tooltip.Content>
+            </Tooltip.Portal>
+          </Tooltip.Root>
+        </Tooltip.Provider>
+        {menu && onClear && (
+          <ContextMenu
+            x={menu.x}
+            y={menu.y}
+            items={[{ label: `Clear ${name} date`, icon: <Eraser className="w-4 h-4" />, danger: true, onSelect: onClear }]}
+            onClose={() => setMenu(null)}
+          />
+        )}
+      </>
+    );
   }
 
   // Live preview while dragging
