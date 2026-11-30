@@ -233,3 +233,10 @@ export const statusColors: Record<string, string> = {
   'At Risk': 'bg-orange-200 text-orange-900 border-orange-300',
   'Delayed': 'bg-red-200 text-red-900 border-red-300',
 };
+
+/** Work days of a phase: working days between its dates (one-day phases count 1; no dates = 0). */
+export const phaseWorkDays = (p: Pick<ProjectPhase, 'start' | 'end'>) => countWorkingDays(p.start || p.end, p.end || p.start);
+
+/** Work days of a project: the sum over its phases, Go-live excluded (it is a milestone day). */
+export const projectWorkDays = (r: Pick<ReleaseData, 'phases'>) =>
+  r.phases.filter(p => !isGoLivePhase(p)).reduce((sum, p) => sum + phaseWorkDays(p), 0);
