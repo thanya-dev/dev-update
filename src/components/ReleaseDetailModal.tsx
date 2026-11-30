@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
-import { X, Calendar, User, Clock, CheckCircle2, ChevronLeft, ChevronRight } from 'lucide-react';
+import { X, Calendar, User, Clock, CheckCircle2, ChevronLeft, ChevronRight, Upload, Loader2, Trash2, ImagePlus } from 'lucide-react';
+import { uploadFeatureImage, deleteFeatureImage } from '../featureImages';
 import type { ReleaseData } from '../types';
 import { isGoLivePhase, phaseColor, phaseTreeWorkDays, projectWorkDays, toImageUrl } from '../utils';
 import { format, parseISO } from 'date-fns';
@@ -30,12 +31,69 @@ ChartJS.register(
 interface Props {
   release: ReleaseData;
   onClose: () => void;
+  /** Saves the project's gallery (comma-separated image URLs). Enables upload / delete / reorder. */
+  onGalleryChange?: (release: ReleaseData, gallery: string) => Promise<void>;
 }
 
-export const ReleaseDetailModal: React.FC<Props> = ({ release, onClose }) => {
-  const images = release.gallery ? release.gallery.split(',').map(s => s.trim()).filter(Boolean).map(toImageUrl) : [];
-  const hasGallery = images.length > 0;
-  const [activeTab, setActiveTab] = useState<'details' | 'usage' | 'gallery'>(hasGallery ? 'gallery' : 'details');
+export const ReleaseDetailModal: React.FC<Props> = ({ release, onClose, onGalleryChange }) => {
+  // Kept locally so uploads / deletes show right away; saved through onGalleryChange
+  const [urls, setUrls] = useState<string[]>(() => (release.gallery ? release.gallery.split(',').map(s => s.trim()).filter(Boolean) : []));
+  const images = urls.map(toImageUrl);
+  const hasGallery = images.length > 0 || !!onGalleryChange;
+  const [uploading, setUploading] = useState(0);
+  const [galleryError, setGalleryError] = useState<string | null>(null);
+  const [dragOver, setDragOver] = useState(false);
+  const fileInput = React.useRef<HTMLInputElement>(null);
+
+  const saveGallery = async (next: string[]) => {
+    const before = urls;
+    setUrls(next);
+    try {
+      await onGalleryChange?.(release, next.join(', '));
+    } catch (err) {
+      setUrls(before);
+      setGalleryError(err instanceof Error ? err.message : String(err));
+      throw err;
+    }
+  };
+
+  const addFiles = async (files: FileList | File[]) => {
+    const list = Array.from(files).filter(f => f.type.startsWith('image/'));
+    if (!list.length || !onGalleryChange) return;
+    setGalleryError(null);
+    setUploading(n => n + list.length);
+    const added: string[] = [];
+    for (const file of list) {
+      try {
+        added.push(await uploadFeatureImage(release.id, file));
+      } catch (err) {
+        setGalleryError(err instanceof Error ? err.message : String(err));
+      } finally {
+        setUploading(n => n - 1);
+      }
+    }
+    if (added.length) await saveGallery([...urls, ...added]).catch(() => {});
+  };
+
+  const removeImage = async (idx: number) => {
+    if (!window.confirm('Remove this image from the gallery?')) return;
+    const url = urls[idx];
+    try {
+      await saveGallery(urls.filter((_, i) => i !== idx));
+      await deleteFeatureImage(url).catch(() => {}); // file cleanup is best-effort
+    } catch {
+      /* error already shown */
+    }
+  };
+
+  const moveImage = (idx: number, dir: -1 | 1) => {
+    const j = idx + dir;
+    if (j < 0 || j >= urls.length) return;
+    const next = [...urls];
+    [next[idx], next[j]] = [next[j], next[idx]];
+    saveGallery(next).catch(() => {});
+  };
+  const [activeTab, setActiveTab] = useState<'details' | 'usage' | 'gallery'>(images.length ? 'gallery' : 'details');
   const [selectedImageIdx, setSelectedImageIdx] = useState<number | null>(null);
   
   React.useEffect(() => {
@@ -276,12 +334,69 @@ export const ReleaseDetailModal: React.FC<Props> = ({ release, onClose }) => {
               </div>
             </div>
           ) : activeTab === 'gallery' ? (
-            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6 auto-rows-max">
-              {images.map((img, idx) => (
-                <div key={idx} className="rounded-xl overflow-hidden border border-gray-100 shadow-sm bg-gray-50 aspect-video flex items-center justify-center cursor-pointer group" onClick={() => setSelectedImageIdx(idx)}>
-                  <img src={img} alt={`${release.name} screenshot ${idx + 1}`} loading="lazy" className="w-full h-full object-cover transition-transform duration-300 group-hover:scale-105" />
+            <div
+              className={`flex flex-col gap-4 rounded-xl ${dragOver ? 'ring-2 ring-blue-400 ring-offset-4 bg-blue-50/40' : ''}`}
+              onDragOver={onGalleryChange ? e => { e.preventDefault(); setDragOver(true); } : undefined}
+              onDragLeave={() => setDragOver(false)}
+              onDrop={onGalleryChange ? e => { e.preventDefault(); setDragOver(false); addFiles(e.dataTransfer.files); } : undefined}
+            >
+              {onGalleryChange && (
+                <div className="flex flex-wrap items-center gap-3">
+                  <input
+                    ref={fileInput}
+                    type="file"
+                    accept="image/png,image/jpeg,image/webp,image/gif"
+                    multiple
+                    hidden
+                    onChange={e => {
+                      if (e.target.files) addFiles(e.target.files);
+                      e.target.value = '';
+                    }}
+                  />
+                  <button
+                    type="button"
+                    onClick={() => fileInput.current?.click()}
+                    disabled={uploading > 0}
+                    className="flex items-center gap-2 px-4 py-2 text-sm font-medium text-white bg-[#01082F] hover:bg-[#1a2150] rounded-lg disabled:opacity-60"
+                  >
+                    {uploading ? <Loader2 className="w-4 h-4 animate-spin" /> : <Upload className="w-4 h-4" />}
+                    {uploading ? `Uploading ${uploading}…` : 'Upload images'}
+                  </button>
+                  <span className="text-sm text-gray-500">or drop images here · PNG, JPG, WebP, GIF · large images are resized</span>
                 </div>
-              ))}
+              )}
+              {galleryError && <div className="text-sm text-red-700 bg-red-50 border border-red-200 rounded-md px-3 py-2">{galleryError}</div>}
+              {images.length === 0 ? (
+                <button
+                  type="button"
+                  onClick={() => fileInput.current?.click()}
+                  className="flex flex-col items-center justify-center gap-2 py-16 rounded-xl border-2 border-dashed border-gray-300 text-gray-500 hover:border-blue-400 hover:text-blue-700"
+                >
+                  <ImagePlus className="w-8 h-8" />
+                  No screenshots yet — upload some to show what this feature looks like
+                </button>
+              ) : (
+                <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6 auto-rows-max">
+                  {images.map((img, idx) => (
+                    <div key={urls[idx]} className="relative rounded-xl overflow-hidden border border-gray-100 shadow-sm bg-gray-50 aspect-video flex items-center justify-center cursor-pointer group" onClick={() => setSelectedImageIdx(idx)}>
+                      <img src={img} alt={`${release.name} screenshot ${idx + 1}`} loading="lazy" className="w-full h-full object-cover transition-transform duration-300 group-hover:scale-105" />
+                      {onGalleryChange && (
+                        <div className="absolute top-2 right-2 hidden group-hover:flex gap-1" onClick={e => e.stopPropagation()}>
+                          <button type="button" title="Move left" disabled={idx === 0} onClick={() => moveImage(idx, -1)} className="p-1.5 rounded-md bg-white/90 shadow text-gray-700 hover:bg-white disabled:opacity-40">
+                            <ChevronLeft className="w-4 h-4" />
+                          </button>
+                          <button type="button" title="Move right" disabled={idx === images.length - 1} onClick={() => moveImage(idx, 1)} className="p-1.5 rounded-md bg-white/90 shadow text-gray-700 hover:bg-white disabled:opacity-40">
+                            <ChevronRight className="w-4 h-4" />
+                          </button>
+                          <button type="button" title="Remove image" onClick={() => removeImage(idx)} className="p-1.5 rounded-md bg-white/90 shadow text-red-600 hover:bg-white">
+                            <Trash2 className="w-4 h-4" />
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              )}
             </div>
           ) : (
             <div className="flex-1 w-full h-full min-h-[500px] pb-6">

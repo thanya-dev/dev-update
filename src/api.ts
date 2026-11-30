@@ -2,7 +2,6 @@ import type { ActionItemStatus, ProjectPhase, ReleaseData } from './types';
 import { supabase } from './supabase';
 
 // Project data lives in Supabase tables: manday, project_phases, project_status, action_items.
-// (Usage/tracking data in usageSources.ts still comes from Sheety.)
 
 type DbRow = Record<string, unknown>;
 
