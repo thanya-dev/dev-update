@@ -4,7 +4,7 @@ import { ChevronLeft, ChevronRight, Images, LocateFixed, Check } from 'lucide-re
 import { differenceInCalendarDays, format, isValid, parseISO, startOfDay } from 'date-fns';
 import clsx from 'clsx';
 import type { ReleaseData } from '../types';
-import { statusColors, toImageUrl } from '../utils';
+import { isGoLivePhase, statusColors, toImageUrl } from '../utils';
 import { FinishFlag } from './FinishFlag';
 
 interface Props {
@@ -29,7 +29,8 @@ const galleryOf = (p: ReleaseData) =>
     .filter(Boolean)
     .map(toImageUrl);
 
-type Entry = { project: ReleaseData; date: Date; images: string[] };
+/** One card per Go-live: a project's main Go-live, plus each sub-phase Go-live (labelled with its parent phase). */
+type Entry = { key: string; project: ReleaseData; date: Date; images: string[]; part?: string };
 
 /**
  * Horizontal Go-live timeline: every feature is a speech-bubble card (screenshot, date, name,
@@ -42,12 +43,29 @@ export function TimelineView({ projects, onOpen }: Props) {
   const entries = useMemo<Entry[]>(
     () =>
       projects
-        .map(project => ({ project, date: parseISO(project.releaseDate || ''), images: galleryOf(project) }))
-        .filter(e => isValid(e.date))
+        .flatMap(project => {
+          const images = galleryOf(project);
+          const seen = new Set<string>();
+          return project.phases
+            .filter(isGoLivePhase)
+            .map(ph => {
+              const date = parseISO(ph.end || ph.start || '');
+              const parent = ph.parentId != null ? project.phases.find(x => x.id === ph.parentId) : undefined;
+              return { key: `${project.id}:${ph.id}`, project, date, images, part: parent?.name };
+            })
+            .filter(e => {
+              // one card per project and day
+              const k = isValid(e.date) ? e.date.toDateString() : '';
+              if (!k || seen.has(k)) return false;
+              seen.add(k);
+              return true;
+            });
+        })
         .sort((a, b) => +a.date - +b.date || a.project.name.localeCompare(b.project.name)),
     [projects]
   );
-  const unscheduled = projects.length - entries.length;
+  const scheduledProjects = new Set(entries.map(e => e.project.id)).size;
+  const unscheduled = projects.length - scheduledProjects;
   const upcoming = entries.filter(e => e.date >= today).length;
 
   // "Today" sits halfway between the last past feature and the first upcoming one
@@ -112,7 +130,7 @@ export function TimelineView({ projects, onOpen }: Props) {
           </h2>
           <div className="mt-2 flex flex-wrap items-center gap-2 text-xs">
             <span className="px-2.5 py-1 rounded-full bg-white shadow-sm text-gray-600">
-              <b style={{ color: NAVY }}>{entries.length}</b> features
+              <b style={{ color: NAVY }}>{scheduledProjects}</b> features · <b style={{ color: NAVY }}>{entries.length}</b> go-lives
             </span>
             <span className="px-2.5 py-1 rounded-full bg-white shadow-sm text-gray-600">
               <b style={{ color: PURPLE }}>{upcoming}</b> upcoming
@@ -212,7 +230,7 @@ export function TimelineView({ projects, onOpen }: Props) {
 
           {entries.map((e, i) => (
             <Milestone
-              key={e.project.id}
+              key={e.key}
               entry={e}
               x={PAD + i * STEP}
               above={i % 2 === 0}
@@ -233,7 +251,7 @@ export function TimelineView({ projects, onOpen }: Props) {
 }
 
 function Milestone({ entry, x, above, past, onOpen }: { entry: Entry; x: number; above: boolean; past: boolean; onOpen: () => void }) {
-  const { project, date, images } = entry;
+  const { project, date, images, part } = entry;
   const [hover, setHover] = useState(false);
   const [shown, setShown] = useState(0);
   const daysAway = differenceInCalendarDays(date, startOfDay(new Date()));
@@ -328,6 +346,11 @@ function Milestone({ entry, x, above, past, onOpen }: { entry: Entry; x: number;
                 Go-live · {format(date, 'd MMM yyyy')}
               </span>
               <span className="mt-1 block text-[14px] font-semibold leading-snug text-gray-900 line-clamp-2">{project.name}</span>
+              {part && (
+                <span className="mt-0.5 block text-[12px] font-medium leading-snug line-clamp-1" style={{ color: PURPLE }} title={part}>
+                  › {part}
+                </span>
+              )}
               <span
                 className={clsx('mt-2 inline-block px-2 py-0.5 rounded-full border text-[10px] font-semibold', statusColors[project.status] || 'bg-gray-100 text-gray-700 border-gray-200')}
               >
