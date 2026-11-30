@@ -1,4 +1,4 @@
-import { useEffect, useRef, type ReactNode } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import clsx from 'clsx';
 
@@ -38,13 +38,25 @@ export function ContextMenu({ x, y, items, children, onClose }: Props) {
     };
   }, [onClose]);
 
+  // Keep the whole menu on screen once its real size is known (forms inside can be tall).
+  const [pos, setPos] = useState({ left: Math.min(x, window.innerWidth - 230), top: Math.min(y, window.innerHeight - 140) });
+  useLayoutEffect(() => {
+    const r = ref.current?.getBoundingClientRect();
+    if (!r) return;
+    setPos({
+      left: Math.max(8, Math.min(x, window.innerWidth - r.width - 8)),
+      top: Math.max(8, Math.min(y, window.innerHeight - r.height - 8)),
+    });
+  }, [x, y]);
+
   return createPortal(
     <div
       ref={ref}
       onContextMenu={e => e.preventDefault()}
       onClick={e => e.stopPropagation()}
+      onMouseDown={e => e.stopPropagation()}
       className="fixed z-[80] min-w-52 bg-white border border-gray-200 rounded-lg shadow-xl py-1"
-      style={{ left: Math.min(x, window.innerWidth - 230), top: Math.min(y, window.innerHeight - 140) }}
+      style={pos}
     >
       {children}
       {items.map(item => (

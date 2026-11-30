@@ -1,15 +1,16 @@
 import { useEffect, useState } from 'react';
-import { X, Loader2 } from 'lucide-react';
+import { X, Loader2, Plus, Trash2 } from 'lucide-react';
+import clsx from 'clsx';
 import type { ReleaseData } from '../types';
-import { PHASES, TYPE_OPTIONS, countWorkingDays, deriveWorkSpan } from '../utils';
-import type { StatusOption } from '../api';
+import { DEFAULT_PHASES, PHASE_COLORS, TYPE_OPTIONS, nextPhaseColor, phaseColor, phaseMd } from '../utils';
+import type { NewPhase, StatusOption } from '../api';
 
-type NewRelease = Omit<ReleaseData, 'id'>;
+type NewRelease = Omit<ReleaseData, 'id' | 'phases'>;
 
 interface Props {
   ownerSuggestions: string[];
   statusOptions: StatusOption[];
-  onSubmit: (row: NewRelease) => Promise<void>;
+  onSubmit: (row: NewRelease, phases: NewPhase[]) => Promise<void>;
   onClose: () => void;
 }
 
@@ -21,18 +22,31 @@ const blank: NewRelease = {
   totalMd: 0,
   firstWorkDate: '',
   lastWorkDate: '',
-  reqOwner: '', reqStart: '', reqEnd: '', reqMd: 0,
-  designOwner: '', designStart: '', designEnd: '', designMd: 0,
-  devOwner: '', devStart: '', devEnd: '', devMd: 0,
-  testUatOwner: '', testUatStart: '', testUatEnd: '', testUatMd: 0,
   gallery: '',
 };
+
+/** Form rows carry a local key so phases can be added/removed before anything is saved. */
+type PhaseDraft = NewPhase & { key: number };
+
+let draftKey = 0;
+const draft = (p: Pick<NewPhase, 'name' | 'color' | 'autoMd'>): PhaseDraft => ({
+  key: ++draftKey,
+  owner: '',
+  start: '',
+  end: '',
+  md: 0,
+  position: 0,
+  ...p,
+});
 
 const inputCls =
   'w-full px-2.5 py-1.5 border border-gray-200 rounded-md text-sm bg-white focus:outline-none focus:ring-2 focus:ring-blue-500/30 focus:border-blue-400';
 
+const GRID = 'grid grid-cols-[150px_1fr_1fr_1fr_80px_28px] gap-2';
+
 export function ProjectFormModal({ ownerSuggestions, statusOptions, onSubmit, onClose }: Props) {
   const [form, setForm] = useState<NewRelease>(() => ({ ...blank, status: statusOptions[0]?.status ?? blank.status }));
+  const [phases, setPhases] = useState<PhaseDraft[]>(() => DEFAULT_PHASES.map(draft));
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -42,22 +56,17 @@ export function ProjectFormModal({ ownerSuggestions, statusOptions, onSubmit, on
     return () => document.removeEventListener('keydown', esc);
   }, [onClose, saving]);
 
-  const set = (key: keyof NewRelease, value: string | number) =>
-    setForm(f => {
-      const next = { ...f, [key]: value };
-      // Dev manday follows the dev dates (working days only); still editable afterwards.
-      if (key === 'devStart' || key === 'devEnd') next.devMd = countWorkingDays(next.devStart, next.devEnd);
-      return next;
-    });
+  const set = (key: keyof NewRelease, value: string) => setForm(f => ({ ...f, [key]: value }));
+  const setPhase = (key: number, patch: Partial<NewPhase>) =>
+    setPhases(ps => ps.map(p => (p.key === key ? { ...p, ...patch } : p)));
 
-  const totalMd = PHASES.reduce((sum, p) => sum + (Number(form[`${p.key}Md`]) || 0), 0);
+  const totalMd = phases.reduce((sum, p) => sum + phaseMd(p), 0);
 
   const validate = (): string | null => {
     if (!form.name.trim()) return 'Project name is required.';
-    for (const p of PHASES) {
-      const s = form[`${p.key}Start`];
-      const e = form[`${p.key}End`];
-      if (s && e && s > e) return `${p.label}: start date is after end date.`;
+    for (const p of phases) {
+      if (!p.name.trim()) return 'Every phase needs a name.';
+      if (p.start && p.end && p.start > p.end) return `${p.name}: start date is after end date.`;
     }
     return null;
   };
@@ -68,10 +77,15 @@ export function ProjectFormModal({ ownerSuggestions, statusOptions, onSubmit, on
     if (problem) return setError(problem);
     setSaving(true);
     setError(null);
-    const row: NewRelease = { ...form, name: form.name.trim(), totalMd: Math.round(totalMd * 100) / 100 };
-    Object.assign(row, deriveWorkSpan(row as ReleaseData));
+    const rows: NewPhase[] = phases.map(({ key: _key, ...p }, position) => ({
+      ...p,
+      name: p.name.trim(),
+      owner: p.owner.trim(),
+      md: phaseMd(p),
+      position,
+    }));
     try {
-      await onSubmit(row);
+      await onSubmit({ ...form, name: form.name.trim() }, rows);
       onClose();
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
@@ -84,7 +98,7 @@ export function ProjectFormModal({ ownerSuggestions, statusOptions, onSubmit, on
       <form
         onSubmit={submit}
         onMouseDown={e => e.stopPropagation()}
-        className="bg-white rounded-xl shadow-2xl w-full max-w-3xl max-h-[90vh] flex flex-col"
+        className="bg-white rounded-xl shadow-2xl w-full max-w-4xl max-h-[90vh] flex flex-col"
       >
         <div className="flex items-center justify-between px-6 py-4 border-b border-gray-200">
           <h2 className="text-lg font-semibold text-gray-900">Add project</h2>
@@ -122,45 +136,72 @@ export function ProjectFormModal({ ownerSuggestions, statusOptions, onSubmit, on
           </div>
 
           <div>
-            <div className="grid grid-cols-[110px_1fr_1fr_1fr_80px] gap-2 text-xs font-semibold text-gray-500 uppercase tracking-wide mb-1.5">
-              <span>Phase</span><span>Owner</span><span>Start</span><span>End</span><span>MD</span>
+            <div className={clsx(GRID, 'text-xs font-semibold text-gray-500 uppercase tracking-wide mb-1.5')}>
+              <span>Phase</span><span>Owner</span><span>Start</span><span>End</span><span>MD</span><span />
             </div>
             <div className="space-y-2">
-              {PHASES.map(p => (
-                <div key={p.key} className="grid grid-cols-[110px_1fr_1fr_1fr_80px] gap-2 items-center">
-                  <span className="flex items-center gap-2 text-sm text-gray-700">
-                    <span className={`w-2.5 h-2.5 rounded-sm ${p.colorClass}`} />
-                    {p.label}
-                  </span>
+              {phases.map(p => (
+                <div key={p.key} className={clsx(GRID, 'items-center')}>
+                  <div className="flex items-center gap-1.5">
+                    <select
+                      title="Colour"
+                      value={p.color}
+                      onChange={e => setPhase(p.key, { color: e.target.value })}
+                      className={clsx('flex-none w-4 h-4 rounded-sm appearance-none cursor-pointer text-transparent', phaseColor(p.color).bg)}
+                    >
+                      {Object.entries(PHASE_COLORS).map(([k, c]) => <option key={k} value={k} className="text-gray-900">{c.label}</option>)}
+                    </select>
+                    <input className={inputCls} value={p.name} onChange={e => setPhase(p.key, { name: e.target.value })} />
+                  </div>
                   <input
                     className={inputCls}
                     list="owner-suggestions"
-                    value={form[`${p.key}Owner`]}
-                    onChange={e => set(`${p.key}Owner`, e.target.value)}
+                    value={p.owner}
+                    onChange={e => setPhase(p.key, { owner: e.target.value })}
                   />
-                  <input type="date" className={inputCls} value={form[`${p.key}Start`]} onChange={e => set(`${p.key}Start`, e.target.value)} />
+                  <input type="date" className={inputCls} value={p.start} onChange={e => setPhase(p.key, { start: e.target.value })} />
                   <input
                     type="date"
                     className={inputCls}
-                    min={form[`${p.key}Start`] || undefined}
-                    value={form[`${p.key}End`]}
-                    onChange={e => set(`${p.key}End`, e.target.value)}
+                    min={p.start || undefined}
+                    value={p.end}
+                    onChange={e => setPhase(p.key, { end: e.target.value })}
                   />
                   <input
                     type="number"
                     min={0}
                     step={0.25}
-                    className={inputCls}
-                    value={form[`${p.key}Md`] || ''}
-                    onChange={e => set(`${p.key}Md`, Number(e.target.value) || 0)}
+                    disabled={p.autoMd}
+                    title={p.autoMd ? 'Working days between start and end' : undefined}
+                    className={clsx(inputCls, p.autoMd && 'bg-gray-50 text-gray-500')}
+                    value={p.autoMd ? phaseMd(p) || '' : p.md || ''}
+                    onChange={e => setPhase(p.key, { md: Number(e.target.value) || 0 })}
                   />
+                  <button
+                    type="button"
+                    title="Remove phase"
+                    onClick={() => setPhases(ps => ps.filter(x => x.key !== p.key))}
+                    className="p-1 text-gray-300 hover:text-red-600 rounded"
+                  >
+                    <Trash2 className="w-4 h-4" />
+                  </button>
                 </div>
               ))}
             </div>
+            <button
+              type="button"
+              onClick={() => setPhases(ps => [...ps, draft({ name: '', color: nextPhaseColor(ps), autoMd: false })])}
+              className="mt-2 flex items-center gap-1 px-2 py-1 -ml-2 rounded-md text-sm text-blue-700 hover:bg-blue-50"
+            >
+              <Plus className="w-4 h-4" /> Add phase
+            </button>
             <datalist id="owner-suggestions">
               {ownerSuggestions.map(o => <option key={o} value={o} />)}
             </datalist>
-            <p className="text-xs text-gray-400 mt-2">You can leave phase dates empty and set them later by clicking the phase row on the timeline.</p>
+            <p className="text-xs text-gray-400 mt-2">
+              Dates can be left empty and set later on the timeline. Development MD follows its dates (working days); change
+              that per phase from the phase’s ⋯ menu.
+            </p>
           </div>
 
           {error && <div className="text-sm text-red-700 bg-red-50 border border-red-200 rounded-md px-3 py-2">{error}</div>}
@@ -176,7 +217,7 @@ export function ProjectFormModal({ ownerSuggestions, statusOptions, onSubmit, on
             className="flex items-center gap-2 px-4 py-2 text-sm font-medium text-white bg-[#01082F] hover:bg-[#1a2150] rounded-lg disabled:opacity-60"
           >
             {saving && <Loader2 className="w-4 h-4 animate-spin" />}
-            {saving ? 'Saving to Sheet…' : 'Add project'}
+            {saving ? 'Saving…' : 'Add project'}
           </button>
         </div>
       </form>

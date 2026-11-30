@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { ChevronRight, ChevronDown, AlertTriangle, Trash2, ListTodo, Flag, Eraser, Pencil, GripVertical, Plus } from 'lucide-react';
+import { ChevronRight, ChevronDown, AlertTriangle, Trash2, ListTodo, Flag, Eraser, Pencil, GripVertical, Plus, ArrowUp, ArrowDown, MoreHorizontal } from 'lucide-react';
 import { parseISO, differenceInCalendarDays, isValid, format, addDays } from 'date-fns';
 import * as Tooltip from '@radix-ui/react-tooltip';
 import clsx from 'clsx';
@@ -7,11 +7,12 @@ import type { ActionItem, ReleaseData } from '../types';
 import { ActionItemsPanel } from './ActionItemsPanel';
 import { ActionItemMarker, groupByDue } from './ActionItemMarker';
 import { GanttPhaseBar } from './GanttPhaseBar';
-import { checkDateConflicts, formatMD, PHASES, toISODate, type PhaseKey } from '../utils';
+import { checkDateConflicts, formatMD, phaseColor, toISODate } from '../utils';
+import { PhaseEditForm } from './PhaseEditForm';
 import { useDayDrag } from '../hooks/useDayDrag';
 import { StatusPicker } from './StatusPicker';
 import { ContextMenu, type ContextMenuItem } from './ContextMenu';
-import type { StatusOption } from '../api';
+import type { NewPhase, StatusOption } from '../api';
 
 export interface RowReorder {
   armed: boolean;
@@ -30,7 +31,10 @@ interface GanttProjectRowProps {
   timelineStartDate: Date;
   dayWidth: number;
   onProjectClick?: (release: ReleaseData) => void;
-  onPhaseChange?: (release: ReleaseData, phase: PhaseKey, start: string, end: string) => void;
+  onPhaseChange?: (release: ReleaseData, phaseId: number, patch: Partial<NewPhase>) => void;
+  onPhaseAdd?: (release: ReleaseData, name: string) => void;
+  onPhaseDelete?: (release: ReleaseData, phaseId: number) => void;
+  onPhaseMove?: (release: ReleaseData, phaseId: number, dir: -1 | 1) => void;
   onReleaseDateChange?: (release: ReleaseData, date: string) => void;
   onDelete?: (release: ReleaseData) => void;
   statusOptions?: StatusOption[];
@@ -64,6 +68,9 @@ export function GanttProjectRow({
   dayWidth,
   onProjectClick,
   onPhaseChange,
+  onPhaseAdd,
+  onPhaseDelete,
+  onPhaseMove,
   onReleaseDateChange,
   onDelete,
   statusOptions = [],
@@ -79,9 +86,16 @@ export function GanttProjectRow({
   const [addingPhase, setAddingPhase] = useState<string | null>(null);
   /** Right-click on the main timeline row: `day` is the date under the cursor. */
   const [releaseMenu, setReleaseMenu] = useState<{ x: number; y: number; day: string } | null>(null);
+  /** Edit menu for one phase (opened from its "⋯" button or a right-click on its label). */
+  const [phaseMenu, setPhaseMenu] = useState<{ x: number; y: number; phaseId: number } | null>(null);
+  const [addingNewPhase, setAddingNewPhase] = useState(false);
+  const phases = release.phases;
+  const phaseOptions = phases.map(p => ({ value: String(p.id), label: p.name }));
+  const menuPhase = phaseMenu ? phases.find(p => p.id === phaseMenu.phaseId) : undefined;
+  const menuPhaseIndex = menuPhase ? phases.indexOf(menuPhase) : -1;
   const actionItems = release.actionItems ?? [];
   const openActions = actionItems.filter(a => !a.done).length;
-  const phaseKeys: string[] = PHASES.map(p => p.key);
+  const phaseKeys: string[] = phases.map(p => String(p.id));
   const otherItems = actionItems.filter(a => !a.phase || !phaseKeys.includes(a.phase));
 
   /**
@@ -402,24 +416,69 @@ export function GanttProjectRow({
         </ContextMenu>
       )}
 
+      {phaseMenu && menuPhase && onPhaseChange && (
+        <ContextMenu
+          x={phaseMenu.x}
+          y={phaseMenu.y}
+          onClose={() => setPhaseMenu(null)}
+          items={[
+            ...(onPhaseMove && menuPhaseIndex > 0
+              ? [{ label: 'Move up', icon: <ArrowUp className="w-4 h-4" />, onSelect: () => onPhaseMove(release, menuPhase.id, -1) }]
+              : []),
+            ...(onPhaseMove && menuPhaseIndex < phases.length - 1
+              ? [{ label: 'Move down', icon: <ArrowDown className="w-4 h-4" />, onSelect: () => onPhaseMove(release, menuPhase.id, 1) }]
+              : []),
+            ...(menuPhase.start || menuPhase.end
+              ? [{ label: 'Clear dates', icon: <Eraser className="w-4 h-4" />, onSelect: () => onPhaseChange(release, menuPhase.id, { start: '', end: '' }) }]
+              : []),
+            ...(onPhaseDelete
+              ? [{ label: 'Delete phase', icon: <Trash2 className="w-4 h-4" />, danger: true, onSelect: () => onPhaseDelete(release, menuPhase.id) }]
+              : []),
+          ] satisfies ContextMenuItem[]}
+        >
+          <PhaseEditForm
+            phase={menuPhase}
+            ownerListId="phase-owner-suggestions"
+            onSave={patch => {
+              setPhaseMenu(null);
+              onPhaseChange(release, menuPhase.id, patch);
+            }}
+          />
+          <datalist id="phase-owner-suggestions">
+            {ownerSuggestions?.map(o => <option key={o} value={o} />)}
+          </datalist>
+        </ContextMenu>
+      )}
+
       {/* Expanded Sub-rows */}
       {isExpanded && (
         <div className="bg-gray-50/80 border-t border-gray-100 pb-2 pt-1 shadow-inner">
-          {PHASES.map(phase => {
-            const owner = release[`${phase.key}Owner`];
-            const phaseStart = release[`${phase.key}Start`];
-            const phaseEnd = release[`${phase.key}End`];
-            const hasDates = !!(phaseStart || phaseEnd);
+          {phases.map(phase => {
+            const key = String(phase.id);
+            const hasDates = !!(phase.start || phase.end);
             const canCreate = !!onPhaseChange && !hasDates;
-            const phaseItems = actionItems.filter(a => a.phase === phase.key);
+            const phaseItems = actionItems.filter(a => a.phase === key);
             const phaseOpen = phaseItems.filter(a => !a.done).length;
+            const color = phaseColor(phase.color);
+            const openMenu = (x: number, y: number) => setPhaseMenu({ x, y, phaseId: phase.id });
             return (
-              <div key={phase.key}>
+              <div key={phase.id}>
                 <div className="flex h-12 group/phase">
-                  <div className="flex-none w-[var(--left-col)] flex items-center gap-2 border-r border-gray-200 sticky left-0 z-20 pl-10 pr-3 bg-gray-50">
+                  <div
+                    className="flex-none w-[var(--left-col)] flex items-center gap-2 border-r border-gray-200 sticky left-0 z-20 pl-10 pr-3 bg-gray-50"
+                    onContextMenu={
+                      onPhaseChange
+                        ? e => {
+                            e.preventDefault();
+                            openMenu(e.clientX, e.clientY);
+                          }
+                        : undefined
+                    }
+                  >
                     <div className="flex-1 min-w-0 flex flex-col justify-center">
                       <span className="text-xs text-gray-600 font-medium leading-tight flex items-center gap-1.5">
-                        {phase.label}
+                        <span className={clsx('flex-none w-2 h-2 rounded-sm', color.bg)} />
+                        <span className="truncate">{phase.name}</span>
                         {phaseItems.length > 0 && (
                           <span
                             className={clsx(
@@ -432,52 +491,66 @@ export function GanttProjectRow({
                           </span>
                         )}
                       </span>
-                      {owner && <span className="text-[10px] text-gray-400 mt-0.5 leading-tight truncate">{owner}</span>}
+                      {phase.owner && <span className="text-[10px] text-gray-400 mt-0.5 leading-tight truncate pl-3.5">{phase.owner}</span>}
                     </div>
-                    {onActionItemsChange && (
+                    {onActionItemsChange && phase.id > 0 && (
                       <button
                         type="button"
-                        onClick={() => setAddingPhase(phase.key)}
-                        title={`Add action item to ${phase.label}`}
+                        onClick={() => setAddingPhase(key)}
+                        title={`Add action item to ${phase.name}`}
                         className="flex-none flex items-center gap-0.5 px-1.5 py-1 rounded-md text-[11px] font-medium text-blue-600 opacity-0 group-hover/phase:opacity-100 hover:bg-blue-50 transition-opacity"
                       >
                         <Plus className="w-3.5 h-3.5" /> Action
                       </button>
                     )}
+                    {onPhaseChange && phase.id > 0 && (
+                      <button
+                        type="button"
+                        title="Edit phase"
+                        onClick={e => {
+                          const r = e.currentTarget.getBoundingClientRect();
+                          openMenu(r.left, r.bottom + 4);
+                        }}
+                        className="flex-none p-1 rounded-md text-gray-400 opacity-0 group-hover/phase:opacity-100 hover:text-gray-800 hover:bg-gray-200/70"
+                      >
+                        <MoreHorizontal className="w-3.5 h-3.5" />
+                      </button>
+                    )}
                   </div>
                   <div
-                    className={clsx("flex-1 relative", canCreate && "cursor-copy hover:bg-gray-100/70")}
-                    title={canCreate ? `Click to add ${phase.label} dates` : undefined}
-                    onClick={canCreate ? (e) => {
+                    className={clsx("flex-1 relative", canCreate && phase.id > 0 && "cursor-copy hover:bg-gray-100/70")}
+                    title={canCreate ? `Click to add ${phase.name} dates` : undefined}
+                    onClick={canCreate && phase.id > 0 ? (e) => {
                       // Drop a 5-day bar starting on the clicked day
                       const x = e.clientX - e.currentTarget.getBoundingClientRect().left;
                       const day = addDays(timelineStartDate, Math.floor(x / dayWidth));
-                      onPhaseChange!(release, phase.key, toISODate(day), toISODate(addDays(day, 4)));
+                      onPhaseChange!(release, phase.id, { start: toISODate(day), end: toISODate(addDays(day, 4)) });
                     } : undefined}
                   >
                     <GanttPhaseBar
-                      name={phase.label}
-                      startDate={phaseStart}
-                      endDate={phaseEnd}
-                      owner={owner}
-                      md={release[`${phase.key}Md`]}
+                      name={phase.name}
+                      startDate={phase.start}
+                      endDate={phase.end}
+                      owner={phase.owner}
+                      md={phase.md}
                       timelineStartDate={timelineStartDate}
                       dayWidth={dayWidth}
-                      colorClass={phase.colorClass}
-                      onChange={onPhaseChange ? (start, end) => onPhaseChange(release, phase.key, start, end) : undefined}
-                      onClear={onPhaseChange ? () => onPhaseChange(release, phase.key, '', '') : undefined}
+                      colorClass={color.bg}
+                      onChange={onPhaseChange && phase.id > 0 ? (start, end) => onPhaseChange(release, phase.id, { start, end }) : undefined}
+                      onClear={onPhaseChange && phase.id > 0 ? () => onPhaseChange(release, phase.id, { start: '', end: '' }) : undefined}
                     />
                   </div>
                 </div>
-                {(phaseItems.length > 0 || addingPhase === phase.key) && (
+                {(phaseItems.length > 0 || addingPhase === key) && (
                   <ActionItemsPanel
                     title={null}
                     indentClass="pl-14"
                     items={phaseItems}
-                    defaultPhase={phase.key}
+                    phaseOptions={phaseOptions}
+                    defaultPhase={key}
                     showAddButton={false}
-                    adding={addingPhase === phase.key}
-                    onAddingChange={v => setAddingPhase(v ? phase.key : null)}
+                    adding={addingPhase === key}
+                    onAddingChange={v => setAddingPhase(v ? key : null)}
                     ownerSuggestions={ownerSuggestions}
                     onChange={onActionItemsChange ? savePanel(phaseItems) : undefined}
                     renderTimeline={renderItemMarker}
@@ -486,9 +559,33 @@ export function GanttProjectRow({
               </div>
             );
           })}
+          {onPhaseAdd && (
+            <div className="flex h-9">
+              <div className="flex-none w-[var(--left-col)] flex items-center border-r border-gray-200 sticky left-0 z-20 pl-10 pr-3 bg-gray-50">
+                {addingNewPhase ? (
+                  <PhaseNameInput
+                    onDone={name => {
+                      setAddingNewPhase(false);
+                      if (name) onPhaseAdd(release, name);
+                    }}
+                  />
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => setAddingNewPhase(true)}
+                    className="flex items-center gap-1 px-1.5 py-1 -ml-1.5 rounded-md text-[11px] font-medium text-gray-500 hover:text-blue-700 hover:bg-blue-50"
+                  >
+                    <Plus className="w-3.5 h-3.5" /> Add phase
+                  </button>
+                )}
+              </div>
+              <div className="flex-1" />
+            </div>
+          )}
           <ActionItemsPanel
             title={actionItems.length > otherItems.length ? 'Other action items' : 'Action items'}
             items={otherItems}
+            phaseOptions={phaseOptions}
             adding={addingPhase === ''}
             onAddingChange={v => setAddingPhase(v ? '' : null)}
             ownerSuggestions={ownerSuggestions}
@@ -548,6 +645,25 @@ function NameInput({ initial, onDone }: { initial: string; onDone: (name: string
         if (e.key === 'Escape') onDone(null);
       }}
       className="flex-1 min-w-0 px-1.5 py-0.5 -my-0.5 border border-blue-400 rounded text-sm font-semibold text-gray-900 bg-white focus:outline-none focus:ring-2 focus:ring-blue-500/30"
+    />
+  );
+}
+
+/** Name field for a new phase: Enter or click away adds it, Esc cancels. */
+function PhaseNameInput({ onDone }: { onDone: (name: string | null) => void }) {
+  const [value, setValue] = useState('');
+  return (
+    <input
+      autoFocus
+      placeholder="Phase name, e.g. Hypercare"
+      value={value}
+      onChange={e => setValue(e.target.value)}
+      onBlur={() => onDone(value.trim() || null)}
+      onKeyDown={e => {
+        if (e.key === 'Enter') e.currentTarget.blur();
+        if (e.key === 'Escape') onDone(null);
+      }}
+      className="w-full px-2 py-1 border border-blue-400 rounded text-xs bg-white focus:outline-none focus:ring-2 focus:ring-blue-500/30"
     />
   );
 }

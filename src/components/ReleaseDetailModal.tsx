@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { X, Calendar, User, Clock, CheckCircle2, ChevronLeft, ChevronRight } from 'lucide-react';
 import type { ReleaseData } from '../types';
-import { formatMD, toImageUrl } from '../utils';
+import { formatMD, phaseColor, toImageUrl } from '../utils';
 import { format, parseISO } from 'date-fns';
 import {
   Chart as ChartJS,
@@ -62,12 +62,9 @@ export const ReleaseDetailModal: React.FC<Props> = ({ release, onClose }) => {
   ].includes(release.name);
 
   // Chart Data preparation
-  const phases = [
-    { label: 'Requirement', start: release.reqStart, end: release.reqEnd, owner: release.reqOwner, md: release.reqMd },
-    { label: 'Design', start: release.designStart, end: release.designEnd, owner: release.designOwner, md: release.designMd },
-    { label: 'Development', start: release.devStart, end: release.devEnd, owner: release.devOwner, md: release.devMd },
-    { label: 'Test/UAT', start: release.testUatStart, end: release.testUatEnd, owner: release.testUatOwner, md: release.testUatMd },
-  ].filter(p => p.start && p.end && p.md > 0);
+  const phases = release.phases
+    .map(p => ({ label: p.name, start: p.start, end: p.end, owner: p.owner, md: p.md, color: phaseColor(p.color).hex }))
+    .filter(p => p.start && p.end);
 
   const maxPhaseTime = phases.length > 0 ? Math.max(...phases.map(p => parseISO(p.end).getTime())) : 0;
   const releaseTime = release.releaseDate ? parseISO(release.releaseDate).getTime() : 0;
@@ -80,12 +77,7 @@ export const ReleaseDetailModal: React.FC<Props> = ({ release, onClose }) => {
       {
         label: 'Timeline',
         data: phases.map(p => [parseISO(p.start).getTime(), parseISO(p.end).getTime()]),
-        backgroundColor: [
-          'rgba(168, 85, 247, 0.8)', // purple
-          'rgba(236, 72, 153, 0.8)', // pink
-          'rgba(59, 130, 246, 0.8)', // blue
-          'rgba(34, 197, 94, 0.8)',  // green
-        ],
+        backgroundColor: phases.map(p => `${p.color}cc`),
         borderWidth: 0,
         borderRadius: 4,
         barPercentage: 0.5,

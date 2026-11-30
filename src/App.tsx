@@ -1,6 +1,6 @@
 import { useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import { Loader2, CheckCircle2, AlertCircle, X } from 'lucide-react';
-import type { ActionItem, ReleaseData } from './types';
+import type { ActionItem, ProjectPhase, ReleaseData } from './types';
 import { ReleaseDetailModal } from './components/ReleaseDetailModal';
 import { GanttChart } from './components/GanttChart';
 import { FeatureUsageView } from './components/FeatureUsageView';
@@ -8,19 +8,18 @@ import { FilterBar } from './components/FilterBar';
 import { ProjectFormModal } from './components/ProjectFormModal';
 import {
   fetchReleases, fetchStatusOptions, createRelease, updateRelease, deleteRelease, type StatusOption,
+  createPhase, updatePhase, deletePhase, type NewPhase,
   fetchActionItems, createActionItem, updateActionItem, deleteActionItem, type ActionItemRow,
 } from './api';
 import { applyFilters, getFilterOptions, DEFAULT_FILTERS, type FilterState } from './filters';
-import { countWorkingDays, deriveWorkSpan, withComputedDevMd, sortGanttReleases, STATUS_OPTIONS, type PhaseKey } from './utils';
+import { countWorkingDays, withDerivedTotals, nextPhaseColor, sortGanttReleases, STATUS_OPTIONS } from './utils';
 
 type Toast = { kind: 'saving' | 'ok' | 'error'; message: string } | null;
 
 function App() {
   const [data, setData] = useState<ReleaseData[]>([]);
   const [loading, setLoading] = useState(true);
-  /** Rows of the "actionItems" tab. Items not yet saved have a negative temporary id. */
-  const hasSortColumn = useRef(false);
-  const hasPhaseColumnRef = useRef(true);
+  /** Rows of the action_items table. Items not yet saved have a negative temporary id. */
   const [actionRows, setActionRows] = useState<ActionItemRow[]>([]);
 
   const [viewMode, setViewMode] = useState<'gantt' | 'usage'>('gantt');
@@ -44,10 +43,7 @@ function App() {
   const reload = useCallback(
     () =>
       fetchReleases()
-        .then(rows => {
-          hasSortColumn.current = rows.length > 0 && 'sortOrder' in rows[0];
-          setData(rows.map(withComputedDevMd));
-        })
+        .then(setData)
         .catch(err => {
           console.error(err);
           showToast({ kind: 'error', message: `Couldn't load data: ${err.message}` });
@@ -58,10 +54,7 @@ function App() {
   const reloadActionItems = useCallback(
     () =>
       fetchActionItems()
-        .then(({ rows, hasPhaseColumn }) => {
-          hasPhaseColumnRef.current = hasPhaseColumn;
-          setActionRows(rows);
-        })
+        .then(setActionRows)
         .catch(err => {
           console.error(err);
           showToast({ kind: 'error', message: `Couldn't load action items. ${err.message}` });
@@ -81,7 +74,7 @@ function App() {
   const dataWithItems = useMemo(() => {
     const byProject = new Map<number, ActionItemRow[]>();
     for (const a of actionRows) byProject.set(a.projectId, [...(byProject.get(a.projectId) ?? []), a]);
-    return data.map(r => {
+    return data.map(withDerivedTotals).map(r => {
       const rows = (byProject.get(r.id) ?? []).sort((a, b) => a.order - b.order || a.id - b.id);
       return { ...r, actionItems: rows.map(({ id, text, owner, due, done, phase }) => ({ id: String(id), text, owner, due, done, phase })) };
     });
@@ -102,19 +95,92 @@ function App() {
     }
   };
 
-  const handlePhaseChange = (release: ReleaseData, phase: PhaseKey, start: string, end: string) => {
-    const patch = { [`${phase}Start`]: start, [`${phase}End`]: end } as Partial<ReleaseData>;
-    if (phase === 'dev') {
-      // Dev manday = working days in the dev range (no weekends / public holidays).
-      // totalMd is shifted by the same difference so any effort outside the 4 phases is kept.
-      const devMd = countWorkingDays(start, end);
-      patch.devMd = devMd;
-      patch.totalMd = Math.round(((Number(release.totalMd) || 0) - (Number(release.devMd) || 0) + devMd) * 100) / 100;
-      // (withComputedDevMd does the same on load, so the screen never shows a stale sheet value.)
+  /** Optimistically replaces the project's phase list, runs `remote`, restores on failure. */
+  const savePhases = async (release: ReleaseData, next: ProjectPhase[], remote: () => Promise<void>, okMessage = 'Saved') => {
+    const before = data.find(r => r.id === release.id)?.phases;
+    setData(rows => rows.map(r => (r.id === release.id ? { ...r, phases: next } : r)));
+    showToast({ kind: 'saving', message: `Saving “${release.name}”…` });
+    try {
+      await remote();
+      showToast({ kind: 'ok', message: okMessage });
+    } catch (err) {
+      if (before) setData(rows => rows.map(r => (r.id === release.id ? { ...r, phases: before } : r)));
+      showToast({ kind: 'error', message: `Save failed, change reverted. ${(err as Error).message}` });
     }
-    // First/last work date may be formulas in the sheet, so we only refresh them locally.
-    const local = { ...patch, ...deriveWorkSpan({ ...release, ...patch }) };
-    saveRow(release, patch, local);
+  };
+
+  const currentPhases = (release: ReleaseData) => data.find(r => r.id === release.id)?.phases ?? [];
+
+  /** Dates (from dragging), name, owner, MD, colour… of one phase. */
+  const handlePhaseChange = (release: ReleaseData, phaseId: number, patch: Partial<NewPhase>) => {
+    const phases = currentPhases(release);
+    const old = phases.find(p => p.id === phaseId);
+    if (!old) return;
+    const merged = { ...old, ...patch };
+    const remote = { ...patch };
+    // Auto-MD phases store the working days so the table matches what the app shows.
+    if (merged.autoMd && ('start' in patch || 'end' in patch || 'autoMd' in patch)) {
+      remote.md = merged.md = countWorkingDays(merged.start, merged.end);
+    }
+    savePhases(release, phases.map(p => (p.id === phaseId ? merged : p)), () => updatePhase(phaseId, remote));
+  };
+
+  const handlePhaseAdd = (release: ReleaseData, name: string) => {
+    const phases = currentPhases(release);
+    const fields: NewPhase = {
+      name,
+      color: nextPhaseColor(phases),
+      owner: '',
+      start: '',
+      end: '',
+      md: 0,
+      autoMd: false,
+      position: Math.max(-1, ...phases.map(p => p.position)) + 1,
+    };
+    const tempId = -Date.now();
+    savePhases(
+      release,
+      [...phases, { ...fields, id: tempId, projectId: release.id }],
+      async () => {
+        const created = await createPhase(release.id, fields);
+        setData(rows =>
+          rows.map(r => (r.id === release.id ? { ...r, phases: r.phases.map(p => (p.id === tempId ? created : p)) } : r))
+        );
+      },
+      `Added phase “${name}”`
+    );
+  };
+
+  const handlePhaseDelete = (release: ReleaseData, phaseId: number) => {
+    const phases = currentPhases(release);
+    const phase = phases.find(p => p.id === phaseId);
+    if (!phase) return;
+    const items = actionRows.filter(a => a.phase === String(phaseId)).length;
+    const note = items ? `\n${items} action item(s) in it will move to "Other action items".` : '';
+    if (!window.confirm(`Delete phase “${phase.name}” from “${release.name}”?${note}`)) return;
+    savePhases(
+      release,
+      phases.filter(p => p.id !== phaseId),
+      async () => {
+        await deletePhase(phaseId);
+        setActionRows(rows => rows.map(a => (a.phase === String(phaseId) ? { ...a, phase: '' } : a)));
+      },
+      `Deleted phase “${phase.name}”`
+    );
+  };
+
+  /** Swaps the phase with its neighbour and renumbers positions 0..n-1. */
+  const handlePhaseMove = (release: ReleaseData, phaseId: number, dir: -1 | 1) => {
+    const phases = [...currentPhases(release)];
+    const i = phases.findIndex(p => p.id === phaseId);
+    const j = i + dir;
+    if (i < 0 || j < 0 || j >= phases.length) return;
+    [phases[i], phases[j]] = [phases[j], phases[i]];
+    const next = phases.map((p, position) => ({ ...p, position }));
+    const changed = next.filter(p => p.position !== currentPhases(release).find(o => o.id === p.id)?.position);
+    savePhases(release, next, async () => {
+      await Promise.all(changed.map(p => updatePhase(p.id, { position: p.position })));
+    });
   };
 
   const handleStatusChange = (release: ReleaseData, status: string) => saveRow(release, { status });
@@ -136,17 +202,9 @@ function App() {
 
     setData(rows => rows.map(r => ({ ...r, sortOrder: newOrder.get(r.id) ?? r.sortOrder })));
 
-    // Sheety silently ignores fields it has no column for, so check before pretending it was saved.
-    if (!hasSortColumn.current) {
-      showToast({
-        kind: 'error',
-        message: 'Order changed on this screen only. Add a "sortOrder" column to the manday tab (and refresh Sheety) to save it.',
-      });
-      return;
-    }
     showToast({ kind: 'saving', message: `Saving order (${changed.length} rows)…` });
     try {
-      // A few requests at a time so Sheety isn't flooded.
+      // A few requests at a time.
       for (let i = 0; i < changed.length; i += 4) {
         await Promise.all(changed.slice(i, i + 4).map(r => updateRelease(r.id, { sortOrder: newOrder.get(r.id) })));
       }
@@ -199,10 +257,6 @@ function App() {
       // Bottom-up so earlier deletes don't shift the row ids of later ones.
       for (const d of [...deleted].sort((a, b) => b.id - a.id)) if (d.id > 0) await deleteActionItem(d.id);
       if (deleted.length) await reloadActionItems();
-      if (!hasPhaseColumnRef.current && next.some(i => i.phase)) {
-        showToast({ kind: 'error', message: 'Saved, but the phase was not: add a "phase" column to the actionItems tab (and refresh Sheety).' });
-        return;
-      }
       showToast({ kind: 'ok', message: 'Saved' });
     } catch (err) {
       showToast({ kind: 'error', message: `Action item save failed. ${(err as Error).message}` });
@@ -223,9 +277,9 @@ function App() {
     }
   };
 
-  const handleCreate = async (row: Omit<ReleaseData, 'id'>) => {
-    const created = await createRelease(row);
-    setData(rows => [...rows, { ...row, ...created }]);
+  const handleCreate = async (row: Omit<ReleaseData, 'id' | 'phases'>, phases: NewPhase[]) => {
+    const created = await createRelease(row, phases);
+    setData(rows => [...rows, created]);
     showToast({ kind: 'ok', message: `Added “${row.name}”` });
   };
 
@@ -283,6 +337,9 @@ function App() {
             data={filteredData}
             onProjectClick={setSelectedRelease}
             onPhaseChange={handlePhaseChange}
+            onPhaseAdd={handlePhaseAdd}
+            onPhaseDelete={handlePhaseDelete}
+            onPhaseMove={handlePhaseMove}
             onReleaseDateChange={handleReleaseDateChange}
             onDelete={handleDelete}
             statusOptions={statusOptions}

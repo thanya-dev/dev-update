@@ -3,7 +3,12 @@ import { Plus, Trash2, Check, GripVertical, User, CalendarDays } from 'lucide-re
 import { format, parseISO, isValid, startOfDay } from 'date-fns';
 import clsx from 'clsx';
 import type { ActionItem } from '../types';
-import { newActionItemId, PHASES } from '../utils';
+import { newActionItemId } from '../utils';
+
+export interface PhaseOption {
+  value: string;
+  label: string;
+}
 
 interface Props {
   items: ActionItem[];
@@ -14,6 +19,8 @@ interface Props {
   renderTimeline?: (item: ActionItem) => ReactNode;
   /** Section heading; null hides the heading row (used under a phase row). */
   title?: string | null;
+  /** The project's phases, for the phase picker. */
+  phaseOptions?: PhaseOption[];
   /** Phase given to items added here ('' = not tied to a phase). */
   defaultPhase?: string;
   /** Show the "+ Add action item" button (the form can still be opened via `adding`). */
@@ -45,6 +52,7 @@ export function ActionItemsPanel({
   onChange,
   renderTimeline,
   title = 'Action items',
+  phaseOptions = [],
   defaultPhase = '',
   showAddButton = true,
   adding: addingProp,
@@ -112,6 +120,7 @@ export function ActionItemsPanel({
               <li key={item.id} className="flex">
                 <div className={clsx(LEFT, indentClass, 'pr-3 py-1')}>
                   <ItemForm
+                    phaseOptions={phaseOptions}
                     initial={item}
                     submitLabel="Save"
                     onSubmit={v => {
@@ -237,6 +246,7 @@ export function ActionItemsPanel({
           <div className={clsx(LEFT, indentClass, 'pr-3 pt-1 pb-2.5')}>
             {adding ? (
               <ItemForm
+                phaseOptions={phaseOptions}
                 submitLabel="Add"
                 keepOpenAfterSubmit
                 initial={{ text: '', owner: '', due: '', phase: defaultPhase }}
@@ -271,6 +281,7 @@ type ItemValues = Pick<ActionItem, 'text' | 'owner' | 'due' | 'phase'>;
 
 interface ItemFormProps {
   initial?: ItemValues;
+  phaseOptions: PhaseOption[];
   submitLabel: string;
   /** Clear and refocus after submit so several items can be added in a row. */
   keepOpenAfterSubmit?: boolean;
@@ -279,7 +290,7 @@ interface ItemFormProps {
   onDelete?: () => void;
 }
 
-function ItemForm({ initial, submitLabel, keepOpenAfterSubmit, onSubmit, onCancel, onDelete }: ItemFormProps) {
+function ItemForm({ initial, phaseOptions, submitLabel, keepOpenAfterSubmit, onSubmit, onCancel, onDelete }: ItemFormProps) {
   const [text, setText] = useState(initial?.text ?? '');
   const [owner, setOwner] = useState(initial?.owner ?? '');
   const [due, setDue] = useState(initial?.due ?? '');
@@ -324,8 +335,8 @@ function ItemForm({ initial, submitLabel, keepOpenAfterSubmit, onSubmit, onCance
         <input type="date" className={clsx(inputCls, 'w-32 text-gray-600')} value={due} onChange={e => setDue(e.target.value)} />
         <select className={clsx(inputCls, 'w-32 text-gray-600')} value={phase} onChange={e => setPhase(e.target.value)} title="Phase">
           <option value="">No phase</option>
-          {PHASES.map(p => (
-            <option key={p.key} value={p.key}>
+          {phaseOptions.map(p => (
+            <option key={p.value} value={p.value}>
               {p.label}
             </option>
           ))}
