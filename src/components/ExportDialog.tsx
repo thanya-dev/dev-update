@@ -23,7 +23,7 @@ export function ExportDialog({ project, onClose }: { project: ReleaseData; onClo
     const out: Candidate[] = [];
     for (const p of project.phases) {
       const goLive = isGoLivePhase(p);
-      const days = phaseTreeWorkDays(project.phases, p);
+      const days = phaseTreeWorkDays(project.phases, p, project.actionItems);
       out.push({
         key: `p:${p.id}`,
         kind: 'phase',

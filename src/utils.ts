@@ -1,5 +1,5 @@
 import { parseISO, min, max, isValid, startOfMonth, endOfMonth, isAfter, addMonths, addDays, format } from 'date-fns';
-import type { ProjectPhase, ReleaseData } from './types';
+import type { ActionItem, ProjectPhase, ReleaseData } from './types';
 
 export function formatMD(md: any): string {
   if (md === undefined || md === null) return '0.0';
@@ -187,15 +187,15 @@ export function withDerivedTotals<T extends ReleaseData>(r: T): T {
     // A phase without sub-phases and without its own dates takes the span of its action items
     if (p.start || p.end || r.phases.some(c => c.parentId === p.id)) return withMd;
     const span = deriveWorkSpan(
-      items.filter(a => a.phase === String(p.id)).map(a => ({ start: a.start || a.due, end: a.due || a.start || '' }))
+      items.filter(a => a.phase === String(p.id)).map(itemRange)
     );
     return span.firstWorkDate ? { ...withMd, start: span.firstWorkDate, end: span.lastWorkDate, derivedDates: true } : withMd;
   });
-  // A phase with sub-phases spans them: earliest start, latest end, MD = their sum
+  // A phase with sub-phases spans them and its own action items: earliest start, latest end; MD = sub-phases' sum
   const phases = own.map(p => {
     const kids = own.filter(c => c.parentId === p.id);
     if (!kids.length) return p;
-    const span = deriveWorkSpan(kids);
+    const span = deriveWorkSpan([...kids, ...items.filter(a => a.phase === String(p.id)).map(itemRange)]);
     return { ...p, start: span.firstWorkDate, end: span.lastWorkDate, md: kids.reduce((s, c) => s + c.md, 0), derivedDates: true };
   });
   const isParent = (p: ProjectPhase) => phases.some(c => c.parentId === p.id);
@@ -270,20 +270,26 @@ function workingDaySet(p: Pick<ProjectPhase, 'start' | 'end'>, into: Set<string>
  * its sub-phases' ranges, so sub-phases running at the same time are not double-counted
  * (MD is different: a parent's MD stays the sum of its sub-phases' effort).
  */
-export const phaseTreeWorkDays = (phases: ProjectPhase[], p: ProjectPhase): number => {
+export const phaseTreeWorkDays = (phases: ProjectPhase[], p: ProjectPhase, items: ActionItem[] = []): number => {
+  if (!hasSubPhases(phases, p.id)) return phaseWorkDays(p);
   const leaves = (id: number): ProjectPhase[] =>
     phases.filter(c => c.parentId === id).flatMap(c => (hasSubPhases(phases, c.id) ? leaves(c.id) : [c]));
-  const kids = leaves(p.id);
-  if (!kids.length) return phaseWorkDays(p);
   const days = new Set<string>();
-  kids.forEach(c => workingDaySet(c, days));
+  // Go-live sub-phases are milestone days, not work; the parent's own action items are work too
+  leaves(p.id).filter(c => !isGoLivePhase(c)).forEach(c => workingDaySet(c, days));
+  items.filter(a => a.phase === String(p.id)).forEach(a => workingDaySet(itemRange(a), days));
   return days.size;
 };
 
 /** Work days of a project: the sum over its top-level phases (a parent counted as its union), Go-live excluded. */
-export const projectWorkDays = (r: Pick<ReleaseData, 'phases'>) => {
+export const projectWorkDays = (r: Pick<ReleaseData, 'phases' | 'actionItems'>) => {
   const ids = new Set(r.phases.map(p => p.id));
   return r.phases
     .filter(p => !isGoLivePhase(p) && (p.parentId == null || !ids.has(p.parentId)))
-    .reduce((sum, p) => sum + phaseTreeWorkDays(r.phases, p), 0);
+    .reduce((sum, p) => sum + phaseTreeWorkDays(r.phases, p, r.actionItems), 0);
 };
+
+/** An action item as a date range: start (or due) to due (or start). */
+function itemRange(a: Pick<ActionItem, 'start' | 'due'>) {
+  return { start: a.start || a.due, end: a.due || a.start || '' };
+}

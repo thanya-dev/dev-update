@@ -568,7 +568,21 @@ function ProjectBlock({
   const overdue = isOverdue(project);
   const first = d(project.firstWorkDate);
   const last = d(project.lastWorkDate);
-  const release = d(project.releaseDate);
+  // Every Go-live in the project (phases and sub-phases), one flag per day
+  const goLives = (() => {
+    const byDay = new Map<string, { date: Date; names: string[] }>();
+    for (const ph of project.phases) {
+      if (!isGoLivePhase(ph)) continue;
+      const day = d(ph.end || ph.start);
+      if (!day) continue;
+      const parent = ph.parentId != null ? project.phases.find(x => x.id === ph.parentId) : undefined;
+      const key = toISODate(day);
+      const entry = byDay.get(key) ?? { date: day, names: [] };
+      entry.names.push(parent ? `${parent.name} › ${ph.name}` : ph.name);
+      byDay.set(key, entry);
+    }
+    return [...byDay.values()].sort((a, b) => +a.date - +b.date);
+  })();
 
   // What the project is waiting on: the next open action item (earliest due first, undated last),
   // or — when none is open — the phase running today.
@@ -627,7 +641,7 @@ function ProjectBlock({
               : undefined
           }
           hasChildren={kids.length > 0}
-          workDays={phaseTreeWorkDays(project.phases, phase)}
+          workDays={phaseTreeWorkDays(project.phases, phase, project.actionItems)}
           startDate={startDate}
           timelineW={timelineW}
           onPhaseChange={onPhaseChange}
@@ -850,20 +864,26 @@ function ProjectBlock({
               onClick={collapsed ? onToggle : undefined}
             />
           ))}
-          {release && (
+          {goLives.map(g => (
             <div
+              key={g.date.toISOString()}
               className="absolute top-1/2 -translate-y-[70%] z-10 flex items-start gap-1"
-              style={{ left: x(release) + DAY / 2 - 4 }}
-              title={`Go-live ${format(release, 'd MMM yyyy')}`}
+              style={{ left: x(g.date) + DAY / 2 - 4 }}
+              title={`Go-live ${format(g.date, 'd MMM yyyy')}\n${g.names.join('\n')}`}
             >
               <FinishFlag className="w-5 h-6" />
-              <span className={clsx('text-xs font-bold whitespace-nowrap leading-tight', overdue ? 'text-red-700' : 'text-gray-800')}>
+              <span
+                className={clsx(
+                  'text-xs font-bold whitespace-nowrap leading-tight',
+                  overdue && toISODate(g.date) === project.releaseDate ? 'text-red-700' : 'text-gray-800'
+                )}
+              >
                 Go-live
                 <br />
-                <span className="font-semibold text-gray-500">{format(release, 'd MMM yy')}</span>
+                <span className="font-semibold text-gray-500">{format(g.date, 'd MMM yy')}</span>
               </span>
             </div>
-          )}
+          ))}
         </div>
       </div>
 
