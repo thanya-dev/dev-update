@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { X, Calendar, User, Clock, CheckCircle2, ChevronLeft, ChevronRight } from 'lucide-react';
 import type { ReleaseData } from '../types';
-import { formatMD, phaseColor, toImageUrl } from '../utils';
+import { isGoLivePhase, phaseColor, phaseWorkDays, projectWorkDays, toImageUrl } from '../utils';
 import { format, parseISO } from 'date-fns';
 import {
   Chart as ChartJS,
@@ -63,7 +63,8 @@ export const ReleaseDetailModal: React.FC<Props> = ({ release, onClose }) => {
 
   // Chart Data preparation
   const phases = release.phases
-    .map(p => ({ label: p.name, start: p.start, end: p.end, owner: p.owner, md: p.md, color: phaseColor(p.color).hex }))
+    .filter(p => !isGoLivePhase(p))
+    .map(p => ({ label: p.name, start: p.start, end: p.end, owner: p.owner, days: phaseWorkDays(p), color: phaseColor(p.color).hex }))
     .filter(p => p.start && p.end);
 
   const maxPhaseTime = phases.length > 0 ? Math.max(...phases.map(p => parseISO(p.end).getTime())) : 0;
@@ -102,7 +103,7 @@ export const ReleaseDetailModal: React.FC<Props> = ({ release, onClose }) => {
             const start = format(new Date(context.raw[0]), 'MMM d, yyyy');
             const end = format(new Date(context.raw[1]), 'MMM d, yyyy');
             const phase = phases[context.dataIndex];
-            return ` ${start} - ${end} (${phase.md} MD)`;
+            return ` ${start} - ${end} (${phase.days} work days)`;
           },
         }
       }
@@ -253,7 +254,7 @@ export const ReleaseDetailModal: React.FC<Props> = ({ release, onClose }) => {
                           </div>
                         </div>
                         <div className="text-right">
-                          <div className="font-medium text-gray-900">{formatMD(phase.md)} MD</div>
+                          <div className="font-medium text-gray-900">{phase.days} work days</div>
                           <div className="text-sm text-gray-500 flex items-center gap-1 justify-end mt-1">
                             <Clock className="w-3 h-3" />
                             {format(parseISO(phase.start), 'MMM d')} - {format(parseISO(phase.end), 'MMM d')}
@@ -269,8 +270,8 @@ export const ReleaseDetailModal: React.FC<Props> = ({ release, onClose }) => {
               <div className="space-y-6">
                 <div className="bg-purple-50 rounded-xl p-5 border border-purple-100">
                   <h3 className="text-sm font-semibold text-purple-900 uppercase tracking-wider mb-2">Total Effort</h3>
-                  <div className="text-4xl font-bold text-purple-700">{formatMD(release.totalMd)}</div>
-                  <div className="text-sm text-purple-600 mt-1">Mandays</div>
+                  <div className="text-4xl font-bold text-purple-700">{projectWorkDays(release)}</div>
+                  <div className="text-sm text-purple-600 mt-1">Work days</div>
                 </div>
               </div>
             </div>

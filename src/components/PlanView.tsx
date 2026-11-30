@@ -1,5 +1,5 @@
 import { Fragment, createContext, useContext, useLayoutEffect, useMemo, useRef, useState, type DragEvent } from 'react';
-import { ChevronDown, ChevronRight, Check, AlertTriangle, GripVertical, ArrowUp, ArrowDown, Plus, Pencil } from 'lucide-react';
+import { ChevronDown, ChevronRight, Check, AlertTriangle, GripVertical, ArrowUp, ArrowDown, Plus, Pencil, Presentation } from 'lucide-react';
 import { addDays, differenceInCalendarDays, format, isSameDay, isValid, parseISO, startOfDay } from 'date-fns';
 import clsx from 'clsx';
 import type { ActionItem, ActionItemStatus, ProjectPhase, ReleaseData } from '../types';
@@ -10,6 +10,7 @@ import {
   isNonWorkingDay,
   isOverdue,
   phaseColor,
+  projectWorkDays,
   sortGanttReleases,
   statusColors,
   newActionItemId,
@@ -21,6 +22,7 @@ import { ActionItemMarker, groupByDue } from './ActionItemMarker';
 import { StatusPicker } from './StatusPicker';
 import { FinishFlag } from './FinishFlag';
 import { EditDialog, type EditTarget } from './EditDialog';
+import { ExportDialog } from './ExportDialog';
 
 interface Props {
   data: ReleaseData[];
@@ -154,6 +156,7 @@ export function PlanView({
   onProjectDelete,
 }: Props) {
   const [editing, setEditing] = useState<EditTarget | null>(null);
+  const [exporting, setExporting] = useState<ReleaseData | null>(null);
   const [itemDrag, setItemDrag] = useState<string | null>(null);
   const [itemOver, setItemOver] = useState<ItemDnD['over']>(null);
   const dnd: ItemDnD | null = onMoveActionItem
@@ -360,6 +363,7 @@ export function PlanView({
               onStatusChange={onStatusChange}
               onActionItemsChange={onActionItemsChange}
               onEdit={setEditing}
+              onExport={setExporting}
               onMoveActionItem={onMoveActionItem}
               onPhaseAdd={onPhaseAdd}
             />
@@ -369,6 +373,8 @@ export function PlanView({
       </div>
 
       </ItemDnDContext.Provider>
+
+      {exporting && <ExportDialog project={exporting} onClose={() => setExporting(null)} />}
 
       {editing && (
         <EditDialog
@@ -419,6 +425,7 @@ interface BlockProps {
   onStatusChange?: Props['onStatusChange'];
   onActionItemsChange?: Props['onActionItemsChange'];
   onEdit?: (target: EditTarget) => void;
+  onExport?: (project: ReleaseData) => void;
   onMoveActionItem?: Props['onMoveActionItem'];
   onPhaseAdd?: Props['onPhaseAdd'];
 }
@@ -440,6 +447,7 @@ function ProjectBlock({
   onStatusChange,
   onActionItemsChange,
   onEdit,
+  onExport,
   onMoveActionItem,
   onPhaseAdd,
 }: BlockProps) {
@@ -561,9 +569,19 @@ function ProjectBlock({
               </button>
               {overdue && <span className="ml-1.5 inline-block px-1.5 rounded text-xs font-bold bg-red-100 text-red-700">LATE</span>}
             </div>
-            {(onEdit || move) && (
+            {(onEdit || move || onExport) && (
               <span className={clsx(HOVER_TOOLS, 'group-hover/proj:flex')}>
                 {onEdit && <EditButton label="Edit project" onClick={() => onEdit({ kind: 'project', project })} />}
+                {onExport && (
+                  <button
+                    type="button"
+                    title="Export timeline slide (.pptx)"
+                    onClick={() => onExport(project)}
+                    className="p-1 rounded-md text-gray-500 hover:text-blue-700 hover:bg-blue-100"
+                  >
+                    <Presentation className="w-3.5 h-3.5" />
+                  </button>
+                )}
                 {move && (
                   <>
                     <button
@@ -605,8 +623,8 @@ function ProjectBlock({
           </span>
           <span className="px-2 tabular-nums whitespace-nowrap text-sm text-gray-700">{fmt(project.firstWorkDate)}</span>
           <span className="px-2 tabular-nums whitespace-nowrap text-sm text-gray-700">{fmt(project.lastWorkDate)}</span>
-          {/* Work days of the whole project = sum of its phases */}
-          <span className="px-2 text-center tabular-nums font-bold">{Math.round(project.totalMd * 100) / 100 || '–'}</span>
+          {/* Work days of the whole project = sum of its phases (same as the detail modal) */}
+          <span className="px-2 text-center tabular-nums font-bold">{projectWorkDays(project) || '–'}</span>
         </div>
         <div className="relative" style={{ width: timelineW }}>
           {first && last && (
