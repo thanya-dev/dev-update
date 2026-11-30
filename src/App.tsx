@@ -1,20 +1,24 @@
 import { useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import { Loader2, CheckCircle2, AlertCircle, X } from 'lucide-react';
-import type { ActionItem, ProjectPhase, ReleaseData } from './types';
+import type { ActionItem, ActionItemStatus, ProjectPhase, ReleaseData } from './types';
 import { ReleaseDetailModal } from './components/ReleaseDetailModal';
-import { GanttChart } from './components/GanttChart';
 import { FeatureUsageView } from './components/FeatureUsageView';
 import { FilterBar } from './components/FilterBar';
 import { ProjectFormModal } from './components/ProjectFormModal';
+import { PlanView } from './components/PlanView';
 import {
   fetchReleases, fetchStatusOptions, createRelease, updateRelease, deleteRelease, type StatusOption,
   createPhase, updatePhase, deletePhase, type NewPhase,
   fetchActionItems, createActionItem, updateActionItem, deleteActionItem, type ActionItemRow,
 } from './api';
 import { applyFilters, getFilterOptions, DEFAULT_FILTERS, type FilterState } from './filters';
-import { countWorkingDays, withDerivedTotals, nextPhaseColor, findGoLivePhase, sortGanttReleases, STATUS_OPTIONS } from './utils';
+import { countWorkingDays, withDerivedTotals, nextPhaseColor, sortGanttReleases, STATUS_OPTIONS } from './utils';
 
 type Toast = { kind: 'saving' | 'ok' | 'error'; message: string } | null;
+type ViewMode = 'plan' | 'usage';
+
+/** The plan is the main page ('/' and the old '/plan' link); /usage opens feature usage. */
+const viewFromPath = (): ViewMode => (window.location.pathname.replace(/\/+$/, '') === '/usage' ? 'usage' : 'plan');
 
 function App() {
   const [data, setData] = useState<ReleaseData[]>([]);
@@ -22,7 +26,17 @@ function App() {
   /** Rows of the action_items table. Items not yet saved have a negative temporary id. */
   const [actionRows, setActionRows] = useState<ActionItemRow[]>([]);
 
-  const [viewMode, setViewMode] = useState<'gantt' | 'usage'>('gantt');
+  const [viewMode, setViewModeState] = useState<ViewMode>(viewFromPath);
+  const setViewMode = (mode: ViewMode) => {
+    setViewModeState(mode);
+    const path = mode === 'usage' ? '/usage' : '/';
+    if (window.location.pathname !== path) window.history.pushState(null, '', path);
+  };
+  useEffect(() => {
+    const onPop = () => setViewModeState(viewFromPath());
+    window.addEventListener('popstate', onPop);
+    return () => window.removeEventListener('popstate', onPop);
+  }, []);
   const [filters, setFilters] = useState<FilterState>(DEFAULT_FILTERS);
   // Falls back to the built-in list until (or if) the projectStatus tab loads.
   const [statusOptions, setStatusOptions] = useState<StatusOption[]>(
@@ -78,7 +92,7 @@ function App() {
     for (const a of actionRows) byProject.set(a.projectId, [...(byProject.get(a.projectId) ?? []), a]);
     return derived.map(r => {
       const rows = (byProject.get(r.id) ?? []).sort((a, b) => a.order - b.order || a.id - b.id);
-      return { ...r, actionItems: rows.map(({ id, text, owner, due, done, phase }) => ({ id: String(id), text, owner, due, done, phase })) };
+      return { ...r, actionItems: rows.map(({ id, text, owner, start, due, done, status, phase }) => ({ id: String(id), text, owner, start, due, done, status, phase })) };
     });
   }, [derived, actionRows]);
   const filteredData = useMemo(() => applyFilters(dataWithItems, filters), [dataWithItems, filters]);
@@ -172,23 +186,7 @@ function App() {
     );
   };
 
-  /** Swaps the phase with its neighbour and renumbers positions 0..n-1. */
-  const handlePhaseMove = (release: ReleaseData, phaseId: number, dir: -1 | 1) => {
-    const phases = [...currentPhases(release)];
-    const i = phases.findIndex(p => p.id === phaseId);
-    const j = i + dir;
-    if (i < 0 || j < 0 || j >= phases.length) return;
-    [phases[i], phases[j]] = [phases[j], phases[i]];
-    const next = phases.map((p, position) => ({ ...p, position }));
-    const changed = next.filter(p => p.position !== currentPhases(release).find(o => o.id === p.id)?.position);
-    savePhases(release, next, async () => {
-      await Promise.all(changed.map(p => updatePhase(p.id, { position: p.position })));
-    });
-  };
-
   const handleStatusChange = (release: ReleaseData, status: string) => saveRow(release, { status });
-
-  const handleNameChange = (release: ReleaseData, name: string) => saveRow(release, { name });
 
   /** Drag & drop: renumber sortOrder 1..n over ALL projects (not just the filtered ones) and save the changed rows. */
   const handleReorder = async (dragId: number, targetId: number, place: 'before' | 'after') => {
@@ -218,13 +216,6 @@ function App() {
     }
   };
 
-  /** The release date is the Go-live phase's day; a project without one gets a Go-live phase. */
-  const handleReleaseDateChange = (release: ReleaseData, date: string) => {
-    const goLive = findGoLivePhase(currentPhases(release));
-    if (goLive) return handlePhaseChange(release, goLive.id, { start: date, end: date });
-    if (date) handlePhaseAdd(release, 'Go-live', { start: date, end: date, color: 'teal' });
-  };
-
   /**
    * The panel hands back the project's whole new list; diff it against what we have and send
    * only the adds / edits / deletes to Supabase. Optimistic, reloads on failure.
@@ -240,14 +231,16 @@ function App() {
     let tempId = Math.min(0, ...actionRows.map(a => a.id));
 
     const optimistic: ActionItemRow[] = next.map((item, order) => {
-      const fields = { projectId: release.id, text: item.text, owner: item.owner, due: item.due, done: item.done, order, phase: item.phase ?? '' };
+      // Ticking the box (done) and the status picker always agree
+      const status: ActionItemStatus = item.done ? 'done' : item.status && item.status !== 'done' ? item.status : 'todo';
+      const fields = { projectId: release.id, text: item.text, owner: item.owner, start: item.start ?? '', due: item.due, done: item.done, status, order, phase: item.phase ?? '' };
       const old = prevById.get(item.id);
       if (!old) {
         added.push({ tempId: --tempId, fields });
         return { id: tempId, ...fields };
       }
       const patch: Partial<ActionItemRow> = {};
-      (['text', 'owner', 'due', 'done', 'order', 'phase'] as const).forEach(k => {
+      (['text', 'owner', 'start', 'due', 'done', 'status', 'order', 'phase'] as const).forEach(k => {
         if (old[k] !== fields[k]) Object.assign(patch, { [k]: fields[k] });
       });
       if (Object.keys(patch).length) updated.push({ id: old.id, patch });
@@ -272,6 +265,55 @@ function App() {
     }
   };
 
+  /**
+   * Moves one action item into any project / phase ('' = no phase), before or after another item
+   * (or to the end of that phase). Only project, phase and order change; the item keeps its id.
+   */
+  const handleMoveActionItem = async (
+    itemId: string,
+    toProjectId: number,
+    toPhase: string,
+    targetItemId?: string,
+    place: 'before' | 'after' = 'before'
+  ) => {
+    const id = Number(itemId);
+    const moving = actionRows.find(a => a.id === id);
+    if (!moving || !(id > 0) || targetItemId === itemId) return;
+    const target = actionRows
+      .filter(a => a.projectId === toProjectId && a.id !== id)
+      .sort((a, b) => a.order - b.order || a.id - b.id);
+    let at = target.length;
+    if (targetItemId) {
+      const i = target.findIndex(a => String(a.id) === targetItemId);
+      if (i >= 0) at = place === 'after' ? i + 1 : i;
+    } else {
+      const last = target.map(a => a.phase === toPhase).lastIndexOf(true);
+      if (last >= 0) at = last + 1;
+    }
+    const next = [...target.slice(0, at), { ...moving, projectId: toProjectId, phase: toPhase }, ...target.slice(at)].map(
+      (a, order) => ({ ...a, order })
+    );
+    const changed = next.filter(a => {
+      const old = actionRows.find(o => o.id === a.id)!;
+      return a.order !== old.order || a.projectId !== old.projectId || a.phase !== old.phase;
+    });
+    if (!changed.length) return;
+
+    const before = actionRows;
+    setActionRows(rows => [...rows.filter(a => a.projectId !== toProjectId && a.id !== id), ...next]);
+    showToast({ kind: 'saving', message: `Moving “${moving.text}”…` });
+    try {
+      for (const a of changed) {
+        if (a.id <= 0) continue;
+        await updateActionItem(a.id, a.id === id ? { projectId: toProjectId, phase: toPhase, order: a.order } : { order: a.order });
+      }
+      showToast({ kind: 'ok', message: 'Action item moved' });
+    } catch (err) {
+      setActionRows(before);
+      showToast({ kind: 'error', message: `Move failed, change reverted. ${(err as Error).message}` });
+    }
+  };
+
   const handleDelete = async (release: ReleaseData) => {
     if (!window.confirm(`Delete “${release.name}” ?\nThis removes the project and its action items and can't be undone here.`)) return;
     showToast({ kind: 'saving', message: `Deleting “${release.name}”…` });
@@ -292,7 +334,8 @@ function App() {
   };
 
   return (
-    <div className="min-h-screen bg-gray-50 font-sans flex flex-col">
+    // The plan scrolls inside its own panel, so it needs a fixed-height page
+    <div className={`${viewMode === 'plan' ? 'h-screen' : 'min-h-screen'} bg-gray-50 font-sans flex flex-col`}>
       {/* Header */}
       <header className="bg-[#01082F] sticky top-0 z-30 shadow-md">
         <div className="w-full px-16 lg:px-24 py-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
@@ -306,10 +349,10 @@ function App() {
 
           <div className="flex bg-gray-200/50 p-1 rounded-lg">
             <button
-              className={`px-3 py-1.5 text-sm font-medium rounded-md transition-colors ${viewMode === 'gantt' ? 'bg-white text-gray-900 shadow-sm' : 'text-gray-300 hover:text-white'}`}
-              onClick={() => setViewMode('gantt')}
+              className={`px-3 py-1.5 text-sm font-medium rounded-md transition-colors ${viewMode === 'plan' ? 'bg-white text-gray-900 shadow-sm' : 'text-gray-300 hover:text-white'}`}
+              onClick={() => setViewMode('plan')}
             >
-              Gantt Chart
+              Plan
             </button>
             <button
               className={`px-3 py-1.5 text-sm font-medium rounded-md transition-colors ${viewMode === 'usage' ? 'bg-white text-gray-900 shadow-sm' : 'text-gray-300 hover:text-white'}`}
@@ -321,7 +364,7 @@ function App() {
         </div>
       </header>
 
-      {viewMode === 'gantt' && (
+      {viewMode !== 'usage' && (
         <FilterBar
           filters={filters}
           onChange={setFilters}
@@ -341,21 +384,19 @@ function App() {
             <div className="animate-spin rounded-full h-12 w-12 border-b-2 border-primary-600"></div>
           </div>
         ) : (
-          <GanttChart
+          <PlanView
             data={filteredData}
+            statusOptions={statusOptions}
             onProjectClick={setSelectedRelease}
             onPhaseChange={handlePhaseChange}
-            onPhaseAdd={handlePhaseAdd}
-            onPhaseDelete={handlePhaseDelete}
-            onPhaseMove={handlePhaseMove}
-            onReleaseDateChange={handleReleaseDateChange}
-            onDelete={handleDelete}
-            statusOptions={statusOptions}
             onStatusChange={handleStatusChange}
-            onNameChange={handleNameChange}
-            onReorder={handleReorder}
             onActionItemsChange={handleActionItemsChange}
-            ownerSuggestions={options.owners}
+            onReorder={handleReorder}
+            onProjectEdit={(release, patch) => saveRow(release, patch)}
+            onPhaseDelete={handlePhaseDelete}
+            onMoveActionItem={handleMoveActionItem}
+            onPhaseAdd={(release, name) => handlePhaseAdd(release, name)}
+            onProjectDelete={handleDelete}
           />
         )}
       </main>

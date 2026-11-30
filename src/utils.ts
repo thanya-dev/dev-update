@@ -215,3 +215,21 @@ export function toImageUrl(url: string): string {
   const id = u.match(/\/d\/([\w-]{10,})/)?.[1] ?? u.match(/[?&]id=([\w-]{10,})/)?.[1];
   return id ? `https://drive.google.com/thumbnail?id=${id}&sz=w2000` : u;
 }
+
+/** Badge colours for project statuses. */
+export const statusColors: Record<string, string> = {
+  'Not Started': 'bg-[#f1f3f4] text-gray-800 border-gray-200',
+  'Requirement': 'bg-[#e9d5ff] text-purple-900 border-purple-300',
+  'Design': 'bg-[#e9d5ff] text-purple-900 border-purple-300',
+  'Development': 'bg-[#fde68a] text-amber-900 border-amber-300',
+  'Testing / UAT': 'bg-[#fde68a] text-amber-900 border-amber-300',
+  'Ready for Release': 'bg-[#bbf7d0] text-green-900 border-green-300',
+  'Ready for Release...': 'bg-[#bbf7d0] text-green-900 border-green-300',
+  'Released': 'bg-[#bbf7d0] text-green-900 border-green-300',
+  'On Hold': 'bg-[#f1f3f4] text-gray-800 border-gray-200',
+  'Cancelled': 'bg-[#fecaca] text-red-900 border-red-300',
+  // Fallbacks for older data variations
+  'Testing/UAT': 'bg-[#fde68a] text-amber-900 border-amber-300',
+  'At Risk': 'bg-orange-200 text-orange-900 border-orange-300',
+  'Delayed': 'bg-red-200 text-red-900 border-red-300',
+};

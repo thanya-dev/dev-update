@@ -1,4 +1,4 @@
-import type { ProjectPhase, ReleaseData } from './types';
+import type { ActionItemStatus, ProjectPhase, ReleaseData } from './types';
 import { supabase } from './supabase';
 
 // Project data lives in Supabase tables: manday, project_phases, project_status, action_items.
@@ -147,8 +147,11 @@ export interface ActionItemRow {
   projectId: number;
   text: string;
   owner: string;
+  /** '' = one-day item on `due` */
+  start: string;
   due: string;
   done: boolean;
+  status: ActionItemStatus;
   order: number;
   /** project_phases.id as a string, '' = no phase. */
   phase: string;
@@ -162,8 +165,10 @@ function fromDbActionItem(r: DbRow): ActionItemRow {
     projectId: Number(r.project_id),
     text: String(r.text ?? ''),
     owner: String(r.owner ?? ''),
+    start: String(r.start_date ?? ''),
     due: String(r.due ?? ''),
     done: r.done === true,
+    status: (r.status as ActionItemStatus) || (r.done === true ? 'done' : 'todo'),
     order: Number(r.order) || 0,
     phase: r.phase_id == null ? '' : String(r.phase_id),
   };
@@ -175,7 +180,9 @@ function toDbActionItem(patch: Partial<ActionItemFields>): DbRow {
   if ('text' in patch) out.text = patch.text;
   if ('owner' in patch) out.owner = patch.owner ?? '';
   if ('due' in patch) out.due = patch.due || null;
+  if ('start' in patch) out.start_date = patch.start || null;
   if ('done' in patch) out.done = !!patch.done;
+  if ('status' in patch && patch.status) out.status = patch.status;
   if ('order' in patch) out.order = patch.order ?? 0;
   if ('phase' in patch) out.phase_id = patch.phase ? Number(patch.phase) : null;
   return out;
