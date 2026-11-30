@@ -64,7 +64,7 @@ function App() {
         })
         .catch(err => {
           console.error(err);
-          showToast({ kind: 'error', message: `Couldn't load action items (is the "actionItems" tab enabled in Sheety?) ${err.message}` });
+          showToast({ kind: 'error', message: `Couldn't load action items. ${err.message}` });
         }),
     [showToast]
   );
@@ -88,14 +88,14 @@ function App() {
   }, [data, actionRows]);
   const filteredData = useMemo(() => applyFilters(dataWithItems, filters), [dataWithItems, filters]);
 
-  /** Optimistically applies `localPatch`, sends `remotePatch` to the Sheet, rolls back on failure. */
+  /** Optimistically applies `localPatch`, sends `remotePatch` to Supabase, rolls back on failure. */
   const saveRow = async (release: ReleaseData, remotePatch: Partial<ReleaseData>, localPatch = remotePatch) => {
     const before = data.find(r => r.id === release.id);
     setData(rows => rows.map(r => (r.id === release.id ? { ...r, ...localPatch } : r)));
     showToast({ kind: 'saving', message: `Saving “${release.name}”…` });
     try {
       await updateRelease(release.id, remotePatch);
-      showToast({ kind: 'ok', message: 'Saved to Google Sheet' });
+      showToast({ kind: 'ok', message: 'Saved' });
     } catch (err) {
       if (before) setData(rows => rows.map(r => (r.id === release.id ? before : r)));
       showToast({ kind: 'error', message: `Save failed, change reverted. ${(err as Error).message}` });
@@ -161,7 +161,7 @@ function App() {
 
   /**
    * The panel hands back the project's whole new list; diff it against what we have and send
-   * only the adds / edits / deletes to the actionItems tab. Optimistic, reloads on failure.
+   * only the adds / edits / deletes to Supabase. Optimistic, reloads on failure.
    */
   const handleActionItemsChange = async (release: ReleaseData, next: ActionItem[]) => {
     const prev = actionRows.filter(a => a.projectId === release.id);
@@ -203,7 +203,7 @@ function App() {
         showToast({ kind: 'error', message: 'Saved, but the phase was not: add a "phase" column to the actionItems tab (and refresh Sheety).' });
         return;
       }
-      showToast({ kind: 'ok', message: 'Saved to Google Sheet' });
+      showToast({ kind: 'ok', message: 'Saved' });
     } catch (err) {
       showToast({ kind: 'error', message: `Action item save failed. ${(err as Error).message}` });
       await reloadActionItems();
@@ -211,15 +211,11 @@ function App() {
   };
 
   const handleDelete = async (release: ReleaseData) => {
-    if (!window.confirm(`Delete “${release.name}” from the Google Sheet?\nThis removes the row and can't be undone here.`)) return;
+    if (!window.confirm(`Delete “${release.name}” ?\nThis removes the project and its action items and can't be undone here.`)) return;
     showToast({ kind: 'saving', message: `Deleting “${release.name}”…` });
     try {
+      // Ids are stable in Supabase; the project's action items go with it (on delete cascade).
       await deleteRelease(release.id);
-      // Sheety ids are row numbers, so project rows after the deleted one shift up by one.
-      // Drop this project's action items and re-point the ones that belong to later projects.
-      const own = actionRows.filter(a => a.projectId === release.id).sort((a, b) => b.id - a.id);
-      for (const a of own) await deleteActionItem(a.id);
-      for (const a of actionRows) if (a.projectId > release.id) await updateActionItem(a.id, { projectId: a.projectId - 1 });
       await Promise.all([reload(), reloadActionItems()]);
       showToast({ kind: 'ok', message: 'Project deleted' });
     } catch (err) {
