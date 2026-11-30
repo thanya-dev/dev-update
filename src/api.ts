@@ -110,8 +110,7 @@ function toDbPhase(patch: Partial<ProjectPhase>): DbRow {
   if ('md' in patch) out.md = Number(patch.md) || 0;
   if ('autoMd' in patch) out.auto_md = !!patch.autoMd;
   if ('position' in patch) out.position = patch.position ?? 0;
-  // Only sent for sub-phases, so top-level phases still save before migration 005 is applied
-  if (patch.parentId != null) out.parent_id = patch.parentId;
+  if ('parentId' in patch) out.parent_id = patch.parentId ?? null;
   return out;
 }
 

@@ -42,7 +42,21 @@ interface Props {
   /** Add a new (empty) phase at the end of a project, or a sub-phase under `parent`. */
   onPhaseAdd?: (release: ReleaseData, name: string, parent?: ProjectPhase) => void;
   onProjectDelete?: (release: ReleaseData) => void;
+  /** Drag & drop a phase before / after / inside another phase of the same project. */
+  onPhaseMoveTo?: (release: ReleaseData, phaseId: number, targetId: number, place: 'before' | 'after' | 'inside') => void;
 }
+
+// --- Dragging phases (within a project) ---
+
+interface PhaseDnD {
+  drag: { projectId: number; phaseId: number } | null;
+  over: { phaseId: number; place: DropPlace } | null;
+  start: (projectId: number, phaseId: number) => void;
+  setOver: (over: { phaseId: number; place: DropPlace }) => void;
+  end: () => void;
+  move: (project: ReleaseData, phaseId: number, targetId: number, place: DropPlace) => void;
+}
+const PhaseDnDContext = createContext<PhaseDnD | null>(null);
 
 // --- Action item status ---
 
@@ -155,7 +169,23 @@ export function PlanView({
   onMoveActionItem,
   onPhaseAdd,
   onProjectDelete,
+  onPhaseMoveTo,
 }: Props) {
+  const [phaseDrag, setPhaseDrag] = useState<PhaseDnD['drag']>(null);
+  const [phaseOver, setPhaseOver] = useState<PhaseDnD['over']>(null);
+  const phaseDnd: PhaseDnD | null = onPhaseMoveTo
+    ? {
+        drag: phaseDrag,
+        over: phaseOver,
+        start: (projectId, phaseId) => setPhaseDrag({ projectId, phaseId }),
+        setOver: setPhaseOver,
+        end: () => {
+          setPhaseDrag(null);
+          setPhaseOver(null);
+        },
+        move: onPhaseMoveTo,
+      }
+    : null;
   const [editing, setEditing] = useState<EditTarget | null>(null);
   const [exporting, setExporting] = useState<ReleaseData | null>(null);
   const [itemDrag, setItemDrag] = useState<string | null>(null);
@@ -175,6 +205,15 @@ export function PlanView({
   const projects = useMemo(() => sortGanttReleases(data), [data]);
   const today = startOfDay(new Date());
   const [collapsed, setCollapsed] = useState<Set<number>>(new Set());
+  /** Phases (and sub-phases) whose rows below them are hidden. */
+  const [collapsedPhases, setCollapsedPhases] = useState<Set<number>>(new Set());
+  const togglePhase = (id: number) =>
+    setCollapsedPhases(s => {
+      const n = new Set(s);
+      if (n.has(id)) n.delete(id);
+      else n.add(id);
+      return n;
+    });
   const toggle = (id: number) =>
     setCollapsed(s => {
       const n = new Set(s);
@@ -245,7 +284,10 @@ export function PlanView({
         </span>
         <span className="text-gray-400">Drag a bar to change its dates · click a project name for details</span>
         <div className="ml-auto flex gap-1">
-          <button type="button" onClick={() => setCollapsed(new Set())} className="px-2.5 py-1 rounded-md hover:bg-gray-100 text-gray-700">
+          <button type="button" onClick={() => {
+              setCollapsed(new Set());
+              setCollapsedPhases(new Set());
+            }} className="px-2.5 py-1 rounded-md hover:bg-gray-100 text-gray-700">
             Expand all
           </button>
           <button
@@ -259,6 +301,7 @@ export function PlanView({
       </div>
 
       <ItemDnDContext.Provider value={dnd}>
+      <PhaseDnDContext.Provider value={phaseDnd}>
       <div ref={scroller} className="flex-1 min-h-0 overflow-auto">
         <div className="relative" style={{ width: `calc(${LEFT_W} + ${timelineW}px)` }}>
           {/* Header */}
@@ -354,6 +397,8 @@ export function PlanView({
               project={project}
               collapsed={collapsed.has(project.id)}
               onToggle={() => toggle(project.id)}
+              collapsedPhases={collapsedPhases}
+              onTogglePhase={togglePhase}
               today={today}
               startDate={startDate}
               timelineW={timelineW}
@@ -373,6 +418,7 @@ export function PlanView({
         </div>
       </div>
 
+      </PhaseDnDContext.Provider>
       </ItemDnDContext.Provider>
 
       {exporting && <ExportDialog project={exporting} onClose={() => setExporting(null)} />}
@@ -415,6 +461,8 @@ interface BlockProps {
   move?: Move;
   project: ReleaseData;
   collapsed: boolean;
+  collapsedPhases: Set<number>;
+  onTogglePhase: (id: number) => void;
   onToggle: () => void;
   today: Date;
   startDate: Date;
@@ -437,6 +485,8 @@ function ProjectBlock({
   move,
   project,
   collapsed,
+  collapsedPhases,
+  onTogglePhase,
   onToggle,
   today,
   startDate,
@@ -498,6 +548,9 @@ function ProjectBlock({
   const childrenOf = (id: number) => project.phases.filter(p => p.parentId === id);
   const renderPhase = (phase: ProjectPhase, label: string, depth: number): ReactNode => {
     const kids = childrenOf(phase.id);
+    const phaseItems = items.filter(a => a.phase === String(phase.id));
+    const folded = collapsedPhases.has(phase.id);
+    const expand = () => folded && onTogglePhase(phase.id);
     return (
       <Fragment key={phase.id}>
         <PhaseLine
@@ -505,20 +558,38 @@ function ProjectBlock({
           phase={phase}
           num={label}
           depth={depth}
+          fold={
+            kids.length || phaseItems.length
+              ? { folded, hidden: kids.length + phaseItems.length, onToggle: () => onTogglePhase(phase.id) }
+              : undefined
+          }
           hasChildren={kids.length > 0}
           workDays={phaseTreeWorkDays(project.phases, phase)}
           startDate={startDate}
           timelineW={timelineW}
           onPhaseChange={onPhaseChange}
           onEdit={onEdit ? () => onEdit({ kind: 'phase', project, phase }) : undefined}
-          onAddItem={onActionItemsChange ? () => setAddingTo(String(phase.id)) : undefined}
-          onAddSub={onPhaseAdd && depth === 0 && !isGoLivePhase(phase) ? () => setAddingSub(phase.id) : undefined}
+          onAddItem={
+            onActionItemsChange
+              ? () => {
+                  expand();
+                  setAddingTo(String(phase.id));
+                }
+              : undefined
+          }
+          onAddSub={
+            onPhaseAdd && depth === 0 && !isGoLivePhase(phase)
+              ? () => {
+                  expand();
+                  setAddingSub(phase.id);
+                }
+              : undefined
+          }
           onDropItem={onMoveActionItem ? id => onMoveActionItem(id, project.id, String(phase.id)) : undefined}
         />
         {newItemFor(String(phase.id))}
-        {items
-          .filter(a => a.phase === String(phase.id))
-          .map(item => (
+        {!folded &&
+          phaseItems.map(item => (
             <ItemLine
               key={item.id}
               item={item}
@@ -532,7 +603,7 @@ function ProjectBlock({
               onDropItem={onMoveActionItem ? (id, place) => onMoveActionItem(id, project.id, item.phase ?? '', item.id, place) : undefined}
             />
           ))}
-        {kids.map((c, j) => renderPhase(c, `${label}.${j + 1}`, depth + 1))}
+        {!folded && kids.map((c, j) => renderPhase(c, `${label}.${j + 1}`, depth + 1))}
         {addingSub === phase.id && onPhaseAdd && (
           <div className="flex border-b border-gray-200 min-h-9">
             <div
@@ -810,6 +881,7 @@ function PhaseLine({
   phase,
   num,
   depth = 0,
+  fold,
   hasChildren = false,
   workDays: totalDays,
   startDate,
@@ -824,6 +896,8 @@ function PhaseLine({
   phase: ProjectPhase;
   num: string;
   depth?: number;
+  /** Present when the phase has sub-phases or action items to show / hide. */
+  fold?: { folded: boolean; hidden: number; onToggle: () => void };
   /** Dates come from the sub-phases: bar is read-only. */
   hasChildren?: boolean;
   workDays?: number;
@@ -838,24 +912,98 @@ function PhaseLine({
   const dnd = useContext(ItemDnDContext);
   const drop = useItemDrop(`phase:${phase.id}`, false, () => dnd?.dragId && onDropItem?.(dnd.dragId));
   const goLive = isGoLivePhase(phase);
+
+  // Phase drag & drop: top/bottom of a row = before/after it, middle of a top-level phase = become its sub-phase
+  const pdnd = useContext(PhaseDnDContext);
+  const pd = pdnd?.drag;
+  const isTarget = !!pd && pd.projectId === project.id && pd.phaseId !== phase.id;
+  const movingHasKids = !!pd && project.phases.some(p => p.parentId === pd.phaseId);
+  const allowInside = isTarget && depth === 0 && !goLive && !movingHasKids;
+  const blocked = isTarget && movingHasKids && phase.parentId != null; // a parent can't go between sub-phases
+  const phasePlace = (e: DragEvent<HTMLElement>): DropPlace => {
+    const r = e.currentTarget.getBoundingClientRect();
+    const rel = (e.clientY - r.top) / r.height;
+    if (allowInside && rel > 0.3 && rel < 0.7) return 'inside';
+    return rel < 0.5 ? 'before' : 'after';
+  };
+  const phaseDrop =
+    pdnd && isTarget && !blocked
+      ? {
+          onDragOver: (e: DragEvent<HTMLElement>) => {
+            e.preventDefault();
+            e.stopPropagation();
+            const place = phasePlace(e);
+            if (pdnd.over?.phaseId !== phase.id || pdnd.over.place !== place) pdnd.setOver({ phaseId: phase.id, place });
+          },
+          onDrop: (e: DragEvent<HTMLElement>) => {
+            e.preventDefault();
+            e.stopPropagation();
+            pdnd.move(project, pd!.phaseId, phase.id, phasePlace(e));
+            pdnd.end();
+          },
+        }
+      : {};
+  const phaseDropClass = pdnd?.over?.phaseId === phase.id && isTarget ? DROP_CLASS[pdnd.over.place] : '';
   const color = phaseColor(phase.color);
   const workDays = totalDays ?? countWorkingDays(phase.start || phase.end, phase.end || phase.start);
   const canCreate = !!onPhaseChange && !hasChildren && !phase.start && !phase.end;
   const editBar = onPhaseChange && !hasChildren;
   return (
-    <div className={clsx('flex border-b border-gray-200 group/row', ROW, goLive && 'bg-emerald-50/50', onDropItem && drop.className)} {...(onDropItem ? drop.props : {})}>
+    <div
+      className={clsx(
+        'flex border-b border-gray-200 group/row',
+        ROW,
+        goLive && 'bg-emerald-50/50',
+        onDropItem && drop.className,
+        phaseDropClass,
+        pd?.phaseId === phase.id && 'opacity-40'
+      )}
+      {...(onDropItem ? drop.props : {})}
+      {...phaseDrop}
+    >
       <div
         className={clsx(COLS, 'sticky left-0 z-[25] py-1 shadow-[0_1px_0_#e5e7eb,0_-1px_0_#e5e7eb] border-r-2 border-gray-300 items-center', goLive ? 'bg-emerald-50' : 'bg-white')}
         style={{ width: LEFT_W }}
       >
         <span className="px-2 tabular-nums whitespace-nowrap text-gray-600">{num}</span>
-        <span className="relative flex items-center gap-2 px-2 min-w-0" style={{ paddingLeft: 8 + depth * 20 }}>
+        <span className="relative flex items-center gap-1.5 px-2 min-w-0" style={{ paddingLeft: 4 + depth * 20 }}>
+          {pdnd && (
+            <span
+              draggable
+              onDragStart={e => {
+                e.stopPropagation();
+                e.dataTransfer.effectAllowed = 'move';
+                e.dataTransfer.setData('text/plain', `phase:${phase.id}`);
+                pdnd.start(project.id, phase.id);
+              }}
+              onDragEnd={() => pdnd.end()}
+              title="Drag to move this phase (drop in the middle of a phase to make it a sub-phase)"
+              className="flex-none -ml-1 text-gray-300 hover:text-gray-700 cursor-grab active:cursor-grabbing opacity-0 group-hover/row:opacity-100"
+            >
+              <GripVertical className="w-3.5 h-3.5" />
+            </span>
+          )}
+          {fold ? (
+            <button
+              type="button"
+              onClick={fold.onToggle}
+              title={fold.folded ? 'Show sub-phases and action items' : 'Hide sub-phases and action items'}
+              className="flex-none p-0.5 rounded text-gray-500 hover:text-gray-900 hover:bg-gray-200"
+            >
+              {fold.folded ? <ChevronRight className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
+            </button>
+          ) : (
+            <span className="flex-none w-[18px]" />
+          )}
           {goLive ? (
             <FinishFlag className="flex-none w-3.5 h-4" />
           ) : (
             <span className={clsx('flex-none rounded-sm', depth ? 'w-2.5 h-2.5 opacity-80' : 'w-3 h-3', color.bg)} />
           )}
-          <span className={clsx('break-words min-w-0', goLive && 'font-bold', hasChildren && 'font-semibold', depth > 0 && 'text-gray-700')}>{phase.name}</span>
+          <span className={clsx('break-words min-w-0', goLive && 'font-bold', hasChildren && 'font-semibold', depth > 0 && 'text-gray-700')}>
+            {phase.name}
+            {fold?.folded && <span className="ml-1.5 text-xs font-normal text-gray-400">({fold.hidden} hidden)</span>}
+          </span>
           {(onEdit || onAddItem || onAddSub) && (
             <span className={clsx(HOVER_TOOLS, 'top-1/2 -translate-y-1/2 group-hover/row:flex')}>
               {onEdit && <EditButton label="Edit phase" onClick={onEdit} />}

@@ -192,6 +192,44 @@ function App() {
     );
   };
 
+  /**
+   * Drag & drop of phases inside a project: before / after another phase (taking that phase's level),
+   * or 'inside' a top-level phase (becomes its sub-phase). Positions are renumbered 0..n.
+   */
+  const handlePhaseMoveTo = (release: ReleaseData, phaseId: number, targetId: number, place: 'before' | 'after' | 'inside') => {
+    const phases = [...currentPhases(release)].sort((a, b) => a.position - b.position || a.id - b.id);
+    const moving = phases.find(p => p.id === phaseId);
+    const target = phases.find(p => p.id === targetId);
+    if (!moving || !target || moving.id === target.id) return;
+    const parentId = place === 'inside' ? target.id : target.parentId;
+    // One level only: a phase with sub-phases can't become a sub-phase
+    if (parentId != null && phases.some(p => p.parentId === moving.id)) return;
+    const rest = phases.filter(p => p.id !== phaseId);
+    let at = rest.findIndex(p => p.id === targetId);
+    if (place !== 'before') {
+      at++;
+      // After a parent (or into it): land after its sub-phases
+      if (place === 'inside' || parentId == null) while (at < rest.length && rest[at].parentId === target.id) at++;
+    }
+    rest.splice(at, 0, { ...moving, parentId });
+    const next = rest.map((p, position) => ({ ...p, position }));
+    const changed = next.filter(p => {
+      const old = phases.find(o => o.id === p.id)!;
+      return old.position !== p.position || old.parentId !== p.parentId;
+    });
+    if (!changed.length) return;
+    savePhases(
+      release,
+      next,
+      async () => {
+        for (const p of changed) {
+          if (p.id > 0) await updatePhase(p.id, p.id === phaseId ? { position: p.position, parentId: p.parentId } : { position: p.position });
+        }
+      },
+      `Moved “${moving.name}”`
+    );
+  };
+
   const handleStatusChange = (release: ReleaseData, status: string) => saveRow(release, { status });
 
   /** Drag & drop: renumber sortOrder 1..n over ALL projects (not just the filtered ones) and save the changed rows. */
@@ -400,6 +438,7 @@ function App() {
             onReorder={handleReorder}
             onProjectEdit={(release, patch) => saveRow(release, patch)}
             onPhaseDelete={handlePhaseDelete}
+            onPhaseMoveTo={handlePhaseMoveTo}
             onMoveActionItem={handleMoveActionItem}
             onPhaseAdd={(release, name, parent) =>
               handlePhaseAdd(release, name, parent ? { parentId: parent.id, color: parent.color } : {})

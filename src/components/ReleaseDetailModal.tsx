@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { X, Calendar, User, Clock, CheckCircle2, ChevronLeft, ChevronRight } from 'lucide-react';
 import type { ReleaseData } from '../types';
-import { isGoLivePhase, phaseColor, phaseWorkDays, projectWorkDays, toImageUrl } from '../utils';
+import { isGoLivePhase, phaseColor, phaseTreeWorkDays, projectWorkDays, toImageUrl } from '../utils';
 import { format, parseISO } from 'date-fns';
 import {
   Chart as ChartJS,
@@ -64,7 +64,7 @@ export const ReleaseDetailModal: React.FC<Props> = ({ release, onClose }) => {
   // Chart Data preparation
   const phases = release.phases
     .filter(p => !isGoLivePhase(p))
-    .map(p => ({ label: p.name, start: p.start, end: p.end, owner: p.owner, days: phaseWorkDays(p), color: phaseColor(p.color).hex }))
+    .map(p => ({ label: p.name, start: p.start, end: p.end, owner: p.owner, days: phaseTreeWorkDays(release.phases, p), color: phaseColor(p.color).hex }))
     .filter(p => p.start && p.end);
 
   const maxPhaseTime = phases.length > 0 ? Math.max(...phases.map(p => parseISO(p.end).getTime())) : 0;
