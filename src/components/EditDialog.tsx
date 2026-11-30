@@ -185,8 +185,12 @@ function PhaseForm({
   const goLive = isGoLivePhase(phase);
   const [name, setName] = useState(phase.name);
   const [owner, setOwner] = useState(phase.owner);
-  const [start, setStart] = useState(goLive ? phase.end || phase.start : phase.start);
-  const [end, setEnd] = useState(goLive ? phase.end || phase.start : phase.end);
+  // Dates filled in from action items aren't stored: the fields start empty and only typed dates are saved
+  const fromItems = !!phase.derivedDates && !hasSubPhases;
+  const baseStart = fromItems ? '' : phase.start;
+  const baseEnd = fromItems ? '' : phase.end;
+  const [start, setStart] = useState(goLive ? baseEnd || baseStart : baseStart);
+  const [end, setEnd] = useState(goLive ? baseEnd || baseStart : baseEnd);
   const [md, setMd] = useState(String(phase.md || ''));
   const [autoMd, setAutoMd] = useState(phase.autoMd);
   const [color, setColor] = useState(phase.color);
@@ -206,8 +210,10 @@ function PhaseForm({
         // A date without its pair becomes a one-day phase
         const s = start || end;
         const en = end || start;
-        if (!hasSubPhases && s !== phase.start) patch.start = s;
-        if (!hasSubPhases && en !== phase.end) patch.end = en;
+        if (!hasSubPhases && (s !== baseStart || en !== baseEnd)) {
+          patch.start = s;
+          patch.end = en;
+        }
         if (autoMd !== phase.autoMd) patch.autoMd = autoMd;
         if (!autoMd && (Number(md) || 0) !== phase.md) patch.md = Number(md) || 0;
         if (color !== phase.color) patch.color = color;
@@ -224,6 +230,11 @@ function PhaseForm({
             <input className={input} value={owner} onChange={e => setOwner(e.target.value)} />
           </Field>
         </div>
+        {fromItems && (
+          <p className="text-sm text-gray-600 bg-blue-50 border border-blue-100 rounded-lg px-3 py-2">
+            No dates set, so the plan shows the span of its action items ({fmtRange(phase.start, phase.end)}). Enter dates below to set them yourself.
+          </p>
+        )}
         {hasSubPhases ? (
           <p className="text-sm text-gray-600 bg-violet-50 border border-violet-100 rounded-lg px-3 py-2">
             Dates and work days come from the sub-phases ({fmtRange(phase.start, phase.end)}). Edit the sub-phases to change them.

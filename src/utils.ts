@@ -181,13 +181,22 @@ export const phaseMd = (p: Pick<ProjectPhase, 'start' | 'end' | 'md' | 'autoMd'>
 
 /** Fills in each phase's effective MD and the project's totalMd / releaseDate (Go-live) / firstWorkDate / lastWorkDate. */
 export function withDerivedTotals<T extends ReleaseData>(r: T): T {
-  const own = r.phases.map(p => ({ ...p, md: phaseMd(p) }));
+  const items = r.actionItems ?? [];
+  const own = r.phases.map(p => {
+    const withMd = { ...p, md: phaseMd(p) };
+    // A phase without sub-phases and without its own dates takes the span of its action items
+    if (p.start || p.end || r.phases.some(c => c.parentId === p.id)) return withMd;
+    const span = deriveWorkSpan(
+      items.filter(a => a.phase === String(p.id)).map(a => ({ start: a.start || a.due, end: a.due || a.start || '' }))
+    );
+    return span.firstWorkDate ? { ...withMd, start: span.firstWorkDate, end: span.lastWorkDate, derivedDates: true } : withMd;
+  });
   // A phase with sub-phases spans them: earliest start, latest end, MD = their sum
   const phases = own.map(p => {
     const kids = own.filter(c => c.parentId === p.id);
     if (!kids.length) return p;
     const span = deriveWorkSpan(kids);
-    return { ...p, start: span.firstWorkDate, end: span.lastWorkDate, md: kids.reduce((s, c) => s + c.md, 0) };
+    return { ...p, start: span.firstWorkDate, end: span.lastWorkDate, md: kids.reduce((s, c) => s + c.md, 0), derivedDates: true };
   });
   const isParent = (p: ProjectPhase) => phases.some(c => c.parentId === p.id);
   const totalMd = Math.round(phases.filter(p => !isParent(p)).reduce((sum, p) => sum + p.md, 0) * 100) / 100;

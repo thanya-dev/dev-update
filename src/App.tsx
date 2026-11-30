@@ -85,16 +85,20 @@ function App() {
   }, [reload, reloadActionItems]);
 
   /** Projects with totals and the release date (Go-live) filled in from their phases. */
-  const derived = useMemo(() => data.map(withDerivedTotals), [data]);
-  const options = useMemo(() => getFilterOptions(derived, statusOptions.map(s => s.status)), [derived, statusOptions]);
   const dataWithItems = useMemo(() => {
     const byProject = new Map<number, ActionItemRow[]>();
     for (const a of actionRows) byProject.set(a.projectId, [...(byProject.get(a.projectId) ?? []), a]);
-    return derived.map(r => {
+    // Totals and dates are derived after attaching action items: an undated phase spans its items
+    return data.map(r => {
       const rows = (byProject.get(r.id) ?? []).sort((a, b) => a.order - b.order || a.id - b.id);
-      return { ...r, actionItems: rows.map(({ id, text, owner, start, due, done, status, phase }) => ({ id: String(id), text, owner, start, due, done, status, phase })) };
+      return withDerivedTotals({
+        ...r,
+        actionItems: rows.map(({ id, text, owner, start, due, done, status, phase }) => ({ id: String(id), text, owner, start, due, done, status, phase })),
+      });
     });
-  }, [derived, actionRows]);
+  }, [data, actionRows]);
+  // Built after action items are attached, so their PICs are in the PIC filter too
+  const options = useMemo(() => getFilterOptions(dataWithItems, statusOptions.map(s => s.status)), [dataWithItems, statusOptions]);
   const filteredData = useMemo(() => applyFilters(dataWithItems, filters), [dataWithItems, filters]);
 
   /** Optimistically applies `localPatch`, sends `remotePatch` to Supabase, rolls back on failure. */
@@ -439,6 +443,7 @@ function App() {
             onProjectEdit={(release, patch) => saveRow(release, patch)}
             onPhaseDelete={handlePhaseDelete}
             onPhaseMoveTo={handlePhaseMoveTo}
+            picFilter={filters.owners}
             onMoveActionItem={handleMoveActionItem}
             onPhaseAdd={(release, name, parent) =>
               handlePhaseAdd(release, name, parent ? { parentId: parent.id, color: parent.color } : {})

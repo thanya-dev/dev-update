@@ -32,7 +32,7 @@ export function FilterBar({ filters, onChange, options, shownCount, totalCount, 
       <MultiSelect label="Year" values={filters.years} options={options.years} onChange={v => set('years', v)} />
       <MultiSelect label="Type" values={filters.types} options={options.types} onChange={v => set('types', v)} />
       <MultiSelect label="Status" values={filters.statuses} options={options.statuses} onChange={v => set('statuses', v)} />
-      <MultiSelect label="Owner" values={filters.owners} options={options.owners} onChange={v => set('owners', v)} searchable />
+      <MultiSelect label="PIC" values={filters.owners} options={options.owners} onChange={v => set('owners', v)} searchable />
 
       <div
         className={clsx(

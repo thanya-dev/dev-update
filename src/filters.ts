@@ -33,7 +33,8 @@ export const DEFAULT_FILTERS: FilterState = {
 
 const uniq = (xs: (string | undefined)[]) => Array.from(new Set(xs.map(x => x?.trim()).filter((x): x is string => !!x)));
 
-export const projectOwners = (r: ReleaseData) => uniq(r.phases.map(p => p.owner));
+/** Everyone in charge of something in the project: phase PICs and action item PICs. */
+export const projectOwners = (r: ReleaseData) => uniq([...r.phases.map(p => p.owner), ...(r.actionItems ?? []).map(a => a.owner)]);
 
 export function getFilterOptions(data: ReleaseData[], statusMaster: string[] = []) {
   return {

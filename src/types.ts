@@ -14,6 +14,8 @@ export interface ProjectPhase {
   position: number;
   /** Parent phase id for a sub-phase; null for a top-level phase. A parent's dates come from its sub-phases. */
   parentId: number | null;
+  /** Set by the app when start/end were filled in from sub-phases or action items (not stored). */
+  derivedDates?: boolean;
 }
 
 export interface ReleaseData {
