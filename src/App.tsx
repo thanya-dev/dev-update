@@ -3,6 +3,9 @@ import { Loader2, CheckCircle2, AlertCircle, X } from 'lucide-react';
 import type { ActionItem, ActionItemStatus, ProjectPhase, ReleaseData } from './types';
 import { ReleaseDetailModal } from './components/ReleaseDetailModal';
 import { TimelineView } from './components/TimelineView';
+import { MobilePlanList } from './components/MobilePlanList';
+import { useIsMobile } from './hooks/useIsMobile';
+import { countActiveFilters } from './filters';
 import { FilterBar } from './components/FilterBar';
 import { ProjectFormModal } from './components/ProjectFormModal';
 import { PlanView } from './components/PlanView';
@@ -27,6 +30,8 @@ function App() {
   const [actionRows, setActionRows] = useState<ActionItemRow[]>([]);
 
   const [viewMode, setViewModeState] = useState<ViewMode>(viewFromPath);
+  const isMobile = useIsMobile();
+  const [filtersOpen, setFiltersOpen] = useState(false);
   const setViewMode = (mode: ViewMode) => {
     setViewModeState(mode);
     const path = mode === 'timeline' ? '/timeline' : '/';
@@ -386,16 +391,16 @@ function App() {
     <div className="h-screen bg-gray-50 font-sans flex flex-col">
       {/* Header */}
       <header className="bg-[#01082F] sticky top-0 z-30 shadow-md">
-        <div className="w-full px-16 lg:px-24 py-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-          <div>
-            <h1 className="text-xl font-bold text-white flex items-center gap-3">
-              <img src="/logo.png" alt="Logo" className="h-8 w-auto object-contain" />
-              Executive Release Dashboard
+        <div className="w-full px-3 md:px-16 lg:px-24 py-2 md:py-2.5 flex items-center justify-between gap-3 md:gap-4">
+          <div className="min-w-0">
+            <h1 className="text-base md:text-xl font-bold text-white flex items-center gap-2 md:gap-3">
+              <img src="/logo.png" alt="Logo" className="h-7 md:h-8 w-auto object-contain flex-none" />
+              <span className="truncate">{isMobile ? 'Release Dashboard' : 'Executive Release Dashboard'}</span>
             </h1>
-            <p className="text-xs text-gray-300 mt-0.5">Monthly release cadence and delivery effort.</p>
+            <p className="hidden md:block text-xs text-gray-300 mt-0.5">Monthly release cadence and delivery effort.</p>
           </div>
 
-          <div className="flex bg-gray-200/50 p-1 rounded-lg">
+          <div className="flex-none flex bg-gray-200/50 p-1 rounded-lg">
             <button
               className={`px-3 py-1.5 text-sm font-medium rounded-md transition-colors ${viewMode === 'plan' ? 'bg-white text-gray-900 shadow-sm' : 'text-gray-300 hover:text-white'}`}
               onClick={() => setViewMode('plan')}
@@ -412,7 +417,22 @@ function App() {
         </div>
       </header>
 
-      {viewMode === 'plan' && (
+      {/* Phones: filters fold away behind one button */}
+      {viewMode === 'plan' && isMobile && (
+        <div className="flex items-center justify-between gap-2 px-3 py-2 bg-white border-b border-gray-200 text-sm">
+          <button
+            type="button"
+            onClick={() => setFiltersOpen(o => !o)}
+            className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-gray-200 font-medium text-gray-700"
+          >
+            Filters{countActiveFilters(filters) ? ` (${countActiveFilters(filters)})` : ''}
+          </button>
+          <span className="text-gray-500">
+            {filteredData.length} of {data.length} projects
+          </span>
+        </div>
+      )}
+      {viewMode === 'plan' && (!isMobile || filtersOpen) && (
         <FilterBar
           filters={filters}
           onChange={setFilters}
@@ -433,6 +453,20 @@ function App() {
           // Every feature with a Go-live date, whatever the Gantt filters are
           <TimelineView projects={dataWithItems} onOpen={setSelectedRelease} />
         ) : (
+          isMobile ? (
+            <MobilePlanList
+              data={filteredData}
+              statusOptions={statusOptions}
+              onProjectClick={setSelectedRelease}
+              onStatusChange={handleStatusChange}
+              onActionItemsChange={handleActionItemsChange}
+              onPhaseChange={handlePhaseChange}
+              onProjectEdit={(release, patch) => saveRow(release, patch)}
+              onPhaseDelete={handlePhaseDelete}
+              onProjectDelete={handleDelete}
+              picFilter={filters.owners}
+            />
+          ) : (
           <PlanView
             data={filteredData}
             statusOptions={statusOptions}
@@ -451,6 +485,7 @@ function App() {
             }
             onProjectDelete={handleDelete}
           />
+          )
         )}
       </main>
 

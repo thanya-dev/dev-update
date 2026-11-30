@@ -219,11 +219,11 @@ export const ReleaseDetailModal: React.FC<Props> = ({ release, onClose, onGaller
 
   return (
     <div 
-      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-gray-900/50 backdrop-blur-sm" 
+      className="fixed inset-0 z-50 flex items-center justify-center p-0 md:p-4 bg-gray-900/50 backdrop-blur-sm" 
       onClick={onClose}
     >
       <div 
-        className="bg-white rounded-2xl shadow-xl w-[95vw] max-w-[1600px] h-[95vh] overflow-y-auto flex flex-col animate-in fade-in zoom-in duration-200"
+        className="bg-white md:rounded-2xl shadow-xl w-full h-full md:w-[95vw] md:max-w-[1600px] md:h-[95vh] overflow-y-auto flex flex-col animate-in fade-in zoom-in duration-200"
         onClick={(e) => e.stopPropagation()}
       >
 
