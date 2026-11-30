@@ -6,6 +6,7 @@ import clsx from 'clsx';
 import type { ReleaseData } from '../types';
 import { isGoLivePhase, statusColors, toImageUrl } from '../utils';
 import { FinishFlag } from './FinishFlag';
+import { useIsMobile } from '../hooks/useIsMobile';
 
 interface Props {
   projects: ReleaseData[];
@@ -39,6 +40,7 @@ type Entry = { key: string; project: ReleaseData; date: Date; images: string[]; 
  */
 export function TimelineView({ projects, onOpen }: Props) {
   const today = startOfDay(new Date());
+  const isMobile = useIsMobile();
 
   const entries = useMemo<Entry[]>(
     () =>
@@ -111,6 +113,8 @@ export function TimelineView({ projects, onOpen }: Props) {
     const el = scroller.current;
     if (el) el.scrollTo({ left: Math.max(0, todayX - el.clientWidth / 2), behavior: 'smooth' });
   };
+
+  if (isMobile) return <MobileTimeline entries={entries} today={today} upcoming={upcoming} onOpen={onOpen} />;
 
   return (
     <div
@@ -251,18 +255,7 @@ export function TimelineView({ projects, onOpen }: Props) {
 }
 
 function Milestone({ entry, x, above, past, onOpen }: { entry: Entry; x: number; above: boolean; past: boolean; onOpen: () => void }) {
-  const { project, date, images, part } = entry;
-  const [hover, setHover] = useState(false);
-  const [shown, setShown] = useState(0);
-  const daysAway = differenceInCalendarDays(date, startOfDay(new Date()));
-
-  // Slide through the gallery while hovered
-  useEffect(() => {
-    if (!hover || images.length < 2) return;
-    const t = setInterval(() => setShown(i => (i + 1) % images.length), 1300);
-    return () => clearInterval(t);
-  }, [hover, images.length]);
-
+  const { date } = entry;
   return (
     <motion.div
       className="absolute top-1/2 z-[4]"
@@ -285,6 +278,48 @@ function Milestone({ entry, x, above, past, onOpen }: { entry: Entry; x: number;
       </span>
 
       {/* Card: a speech bubble pointing at the date */}
+      <BubbleCard
+        entry={entry}
+        past={past}
+        tail={above ? 'down' : 'up'}
+        onOpen={onOpen}
+        className="absolute"
+        // Layout as inline styles so the card holds its place even before new utility classes are built
+        style={{ width: CARD_W, marginLeft: -CARD_W / 2, ...(above ? { bottom: 30 } : { top: 30 }) }}
+      />
+    </motion.div>
+  );
+}
+
+/** Speech-bubble card: screenshot(s) that slide on hover, Go-live date, name, part, status; tail points at the axis. */
+function BubbleCard({
+  entry,
+  past,
+  tail,
+  onOpen,
+  className,
+  style,
+}: {
+  entry: Entry;
+  past: boolean;
+  tail: 'down' | 'up' | 'left';
+  onOpen: () => void;
+  className?: string;
+  style?: React.CSSProperties;
+}) {
+  const { project, date, images, part } = entry;
+  const [hover, setHover] = useState(false);
+  const [shown, setShown] = useState(0);
+  const daysAway = differenceInCalendarDays(date, startOfDay(new Date()));
+
+  // Slide through the gallery while hovered
+  useEffect(() => {
+    if (!hover || images.length < 2) return;
+    const t = setInterval(() => setShown(i => (i + 1) % images.length), 1300);
+    return () => clearInterval(t);
+  }, [hover, images.length]);
+
+  return (
       <motion.button
         type="button"
         onClick={onOpen}
@@ -293,11 +328,10 @@ function Milestone({ entry, x, above, past, onOpen }: { entry: Entry; x: number;
           setHover(false);
           setShown(0);
         }}
-        whileHover={{ y: above ? -6 : 6 }}
+        whileHover={tail === 'left' ? { x: 4 } : { y: tail === 'down' ? -6 : 6 }}
         transition={{ type: 'spring', stiffness: 320, damping: 22 }}
-        className={clsx('group absolute text-left focus:outline-none', past && 'opacity-90 hover:opacity-100')}
-        // Layout as inline styles so the card holds its place even before new utility classes are built
-        style={{ width: CARD_W, marginLeft: -CARD_W / 2, ...(above ? { bottom: 30 } : { top: 30 }) }}
+        className={clsx('group text-left focus:outline-none', past && 'opacity-90 hover:opacity-100', className)}
+        style={style}
         title={images.length ? `Open ${project.name} gallery (${images.length})` : `Open ${project.name}`}
       >
         <span
@@ -360,11 +394,112 @@ function Milestone({ entry, x, above, past, onOpen }: { entry: Entry; x: number;
           </span>
         </span>
         {/* Tail */}
-        <span
-          className="absolute left-1/2 -translate-x-1/2 w-0 h-0 border-x-[12px] border-x-transparent"
-          style={above ? { top: '100%', borderTop: `13px solid ${LAVENDER}` } : { bottom: '100%', borderBottom: `13px solid ${LAVENDER}` }}
-        />
+        {tail === 'left' ? (
+          <span
+            className="absolute top-6 w-0 h-0 border-y-[11px] border-y-transparent"
+            style={{ right: '100%', borderRight: `12px solid ${LAVENDER}` }}
+          />
+        ) : (
+          <span
+            className="absolute left-1/2 -translate-x-1/2 w-0 h-0 border-x-[12px] border-x-transparent"
+            style={tail === 'down' ? { top: '100%', borderTop: `13px solid ${LAVENDER}` } : { bottom: '100%', borderBottom: `13px solid ${LAVENDER}` }}
+          />
+        )}
       </motion.button>
-    </motion.div>
+  );
+}
+
+/** Phones: the same timeline running top to bottom — axis on the left, cards to its right. */
+function MobileTimeline({ entries, today, upcoming, onOpen }: { entries: Entry[]; today: Date; upcoming: number; onOpen: (p: ReleaseData) => void }) {
+  const scroller = useRef<HTMLDivElement>(null);
+  const todayRef = useRef<HTMLDivElement>(null);
+  const toToday = (smooth = true) => {
+    const el = scroller.current;
+    const t = todayRef.current;
+    if (el && t) el.scrollTo({ top: Math.max(0, t.offsetTop - 80), behavior: smooth ? 'smooth' : 'auto' });
+  };
+  useLayoutEffect(() => toToday(false), [entries.length]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const todayIndex = entries.findIndex(e => e.date >= today);
+  const rows: { kind: 'month' | 'today' | 'entry'; key: string; label?: string; year?: boolean; entry?: Entry }[] = [];
+  entries.forEach((e, i) => {
+    if (i === todayIndex) rows.push({ kind: 'today', key: 'today' });
+    const prev = entries[i - 1]?.date;
+    if (!prev || prev.getFullYear() !== e.date.getFullYear() || prev.getMonth() !== e.date.getMonth()) {
+      const year = !prev || prev.getFullYear() !== e.date.getFullYear();
+      rows.push({ kind: 'month', key: `m${format(e.date, 'yyyy-MM')}`, label: format(e.date, 'MMMM yyyy'), year });
+    }
+    rows.push({ kind: 'entry', key: e.key, entry: e });
+  });
+  if (todayIndex < 0 && entries.length) rows.push({ kind: 'today', key: 'today' });
+
+  return (
+    <div ref={scroller} className="flex-1 min-h-0 overflow-y-auto" style={{ background: 'linear-gradient(180deg, #FBFAFF 0%, #F3F0FF 100%)' }}>
+      <div className="sticky top-0 z-20 flex items-center justify-between gap-3 px-4 py-3 bg-white/85 backdrop-blur border-b border-violet-100">
+        <div className="min-w-0">
+          <h2 className="text-lg font-bold leading-tight truncate" style={{ color: NAVY }}>
+            Go-live Timeline
+          </h2>
+          <p className="text-[11px] text-gray-500">
+            {entries.length} go-lives · <b style={{ color: PURPLE }}>{upcoming}</b> upcoming
+          </p>
+        </div>
+        <button
+          type="button"
+          onClick={() => toToday()}
+          className="flex-none h-9 flex items-center gap-1.5 px-3.5 rounded-full text-sm font-semibold text-white"
+          style={{ background: NAVY }}
+        >
+          <LocateFixed className="w-4 h-4" /> Today
+        </button>
+      </div>
+
+      <div className="relative px-4 pb-16 pt-2">
+        {/* Axis */}
+        <div className="absolute top-0 bottom-0 left-[38px] w-[3px] rounded-full" style={{ background: `linear-gradient(to bottom, ${PURPLE}, ${NAVY})` }} />
+        {rows.map(r =>
+          r.kind === 'month' ? (
+            <div key={r.key} className="relative flex items-center pt-5 pb-2 pl-1">
+              <span
+                className="relative z-[1] px-3 py-1 rounded-full text-xs font-bold shadow-sm"
+                style={r.year ? { background: NAVY, color: '#fff' } : { background: '#fff', color: PURPLE, boxShadow: `inset 0 0 0 1px ${PURPLE}40` }}
+              >
+                {r.label}
+              </span>
+            </div>
+          ) : r.kind === 'today' ? (
+            <div key={r.key} ref={todayRef} className="relative flex items-center py-3 pl-1">
+              <span className="relative z-[1] flex items-center gap-1.5 px-3 py-1 rounded-full bg-white text-xs font-bold text-red-600 shadow ring-2 ring-red-500">
+                <span className="relative flex w-2 h-2">
+                  <span className="absolute inline-flex w-full h-full rounded-full bg-red-400 opacity-75 animate-ping" />
+                  <span className="relative inline-flex w-2 h-2 rounded-full bg-red-500" />
+                </span>
+                Today · {format(today, 'd MMM')}
+              </span>
+            </div>
+          ) : (
+            <motion.div
+              key={r.key}
+              className="relative flex items-start gap-4 py-2.5"
+              initial={{ opacity: 0, x: 24 }}
+              whileInView={{ opacity: 1, x: 0 }}
+              viewport={{ once: true, amount: 0.2 }}
+              transition={{ duration: 0.45, ease: [0.22, 1, 0.36, 1] }}
+            >
+              {/* Date chip on the axis */}
+              <span
+                className="relative z-[1] flex-none w-[46px] mt-4 flex flex-col items-center py-1 rounded-xl text-[11px] font-bold leading-tight shadow-sm"
+                style={r.entry!.date < today ? { background: PURPLE, color: '#fff' } : { background: '#fff', color: NAVY, boxShadow: `inset 0 0 0 2px ${NAVY}` }}
+              >
+                <span className="text-base leading-none">{format(r.entry!.date, 'd')}</span>
+                {format(r.entry!.date, 'MMM')}
+              </span>
+              <BubbleCard entry={r.entry!} past={r.entry!.date < today} tail="left" onOpen={() => onOpen(r.entry!.project)} className="relative flex-1 min-w-0" />
+            </motion.div>
+          )
+        )}
+        {entries.length === 0 && <p className="py-16 text-center text-gray-500">No features with a Go-live date yet.</p>}
+      </div>
+    </div>
   );
 }
