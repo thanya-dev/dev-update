@@ -44,6 +44,8 @@ interface Props {
   onProjectDelete?: (release: ReleaseData) => void;
   /** Drag & drop a phase before / after / inside another phase of the same project. */
   onPhaseMoveTo?: (release: ReleaseData, phaseId: number, targetId: number, place: 'before' | 'after' | 'inside') => void;
+  /** PIC filter: when set, only phases / sub-phases / action items of these people are listed. */
+  picFilter?: string[];
 }
 
 // --- Sticky section headers ---
@@ -196,6 +198,7 @@ export function PlanView({
   onPhaseAdd,
   onProjectDelete,
   onPhaseMoveTo,
+  picFilter = [],
 }: Props) {
   const [phaseDrag, setPhaseDrag] = useState<PhaseDnD['drag']>(null);
   const [phaseOver, setPhaseOver] = useState<PhaseDnD['over']>(null);
@@ -438,6 +441,7 @@ export function PlanView({
               collapsed={collapsed.has(project.id)}
               onToggle={() => toggle(project.id)}
               collapsedPhases={collapsedPhases}
+              picFilter={picFilter}
               onTogglePhase={togglePhase}
               today={today}
               startDate={startDate}
@@ -503,6 +507,7 @@ interface BlockProps {
   project: ReleaseData;
   collapsed: boolean;
   collapsedPhases: Set<number>;
+  picFilter: string[];
   onTogglePhase: (id: number) => void;
   onToggle: () => void;
   today: Date;
@@ -527,6 +532,7 @@ function ProjectBlock({
   project,
   collapsed,
   collapsedPhases,
+  picFilter,
   onTogglePhase,
   onToggle,
   today,
@@ -546,8 +552,17 @@ function ProjectBlock({
   const [addingPhase, setAddingPhase] = useState(false);
   /** Parent phase whose "new sub-phase" field is open. */
   const [addingSub, setAddingSub] = useState<number | null>(null);
-  const items = project.actionItems ?? [];
+  const allItems = project.actionItems ?? [];
   const timelineBg = useContext(TimelineBgContext);
+  // PIC filter: keep that person's action items, and phases they own or that lead to their work
+  const picks = new Set(picFilter.map(o => o.trim()));
+  const mine = (owner: string) => !picks.size || picks.has(owner.trim());
+  const items = picks.size ? allItems.filter(a => mine(a.owner)) : allItems;
+  const showPhase = (ph: ProjectPhase): boolean =>
+    !picks.size ||
+    mine(ph.owner) ||
+    items.some(a => a.phase === String(ph.id)) ||
+    project.phases.some(c => c.parentId === ph.id && showPhase(c));
   const phaseIds = new Set(project.phases.map(p => String(p.id)));
   const otherItems = items.filter(a => !a.phase || !phaseIds.has(a.phase));
   const overdue = isOverdue(project);
@@ -573,7 +588,7 @@ function ProjectBlock({
   const dayGroups = groupByDue(items);
 
   const setItemStatus = (item: ActionItem, status: ActionItemStatus) =>
-    onActionItemsChange?.(project, items.map(i => (i.id === item.id ? { ...i, status, done: status === 'done' } : i)));
+    onActionItemsChange?.(project, allItems.map(i => (i.id === item.id ? { ...i, status, done: status === 'done' } : i)));
   const toggleDone = (item: ActionItem) => setItemStatus(item, item.done ? 'todo' : 'done');
   const dndCtx = useContext(ItemDnDContext);
   const dragIdRef = () => dndCtx?.dragId ?? null;
@@ -586,8 +601,11 @@ function ProjectBlock({
   });
   // Phases as a tree: top-level phases, each followed by its sub-phases (numbered 1.3.1, 1.3.2 …)
   const phaseIdSet = new Set(project.phases.map(p => p.id));
-  const topPhases = project.phases.filter(p => p.parentId == null || !phaseIdSet.has(p.parentId));
-  const childrenOf = (id: number) => project.phases.filter(p => p.parentId === id);
+  // Numbers come from the full list, so a PIC filter doesn't renumber what's left
+  const allTop = project.phases.filter(p => p.parentId == null || !phaseIdSet.has(p.parentId));
+  const topPhases = allTop.filter(showPhase);
+  const allChildrenOf = (id: number) => project.phases.filter(p => p.parentId === id);
+  const childrenOf = (id: number) => allChildrenOf(id).filter(showPhase);
   const renderPhase = (phase: ProjectPhase, label: string, depth: number): ReactNode => {
     const kids = childrenOf(phase.id);
     const phaseItems = items.filter(a => a.phase === String(phase.id));
@@ -648,7 +666,7 @@ function ProjectBlock({
               onDropItem={onMoveActionItem ? (id, place) => onMoveActionItem(id, project.id, item.phase ?? '', item.id, place) : undefined}
             />
           ))}
-        {!folded && kids.map((c, j) => renderPhase(c, `${label}.${j + 1}`, depth + 1))}
+        {!folded && kids.map(c => renderPhase(c, `${label}.${allChildrenOf(phase.id).indexOf(c) + 1}`, depth + 1))}
         {addingSub === phase.id && onPhaseAdd && (
           <div className="relative z-[2] flex border-b border-gray-200 min-h-9">
             <div
@@ -679,7 +697,7 @@ function ProjectBlock({
         timelineW={timelineW}
         onCancel={() => setAddingTo(null)}
         onSave={fields => {
-          onActionItemsChange(project, [...items, { id: newActionItemId(), done: false, phase, ...fields }]);
+          onActionItemsChange(project, [...allItems, { id: newActionItemId(), done: false, phase, ...fields }]);
           setAddingTo(null);
         }}
       />
@@ -851,7 +869,7 @@ function ProjectBlock({
 
       {!collapsed && (
         <>
-          {topPhases.map((phase, k) => renderPhase(phase, `${num}.${k + 1}`, 0))}
+          {topPhases.map(phase => renderPhase(phase, `${num}.${allTop.indexOf(phase) + 1}`, 0))}
           {onPhaseAdd && (
             <div className="relative z-[2] flex border-b border-gray-200 min-h-9">
               <div
@@ -1002,8 +1020,10 @@ function PhaseLine({
   const phaseDropClass = pdnd?.over?.phaseId === phase.id && isTarget ? DROP_CLASS[pdnd.over.place] : '';
   const color = phaseColor(phase.color);
   const workDays = totalDays ?? countWorkingDays(phase.start || phase.end, phase.end || phase.start);
-  const canCreate = !!onPhaseChange && !hasChildren && !phase.start && !phase.end;
-  const editBar = onPhaseChange && !hasChildren;
+  // Dates from sub-phases or action items are shown, not stored: that bar is read-only and faded
+  const derived = hasChildren || !!phase.derivedDates;
+  const canCreate = !!onPhaseChange && !derived && !phase.start && !phase.end;
+  const editBar = onPhaseChange && !derived;
   return (
     <div
       ref={rowRef}
@@ -1119,7 +1139,7 @@ function PhaseLine({
           timelineStartDate={startDate}
           dayWidth={DAY}
           finish={goLive}
-          colorClass={hasChildren ? clsx(color.bg, 'opacity-50') : color.bg}
+          colorClass={derived ? clsx(color.bg, 'opacity-50') : color.bg}
           onChange={editBar ? (start, end) => onPhaseChange!(project, phase.id, { start, end }) : undefined}
           onClear={editBar ? () => onPhaseChange!(project, phase.id, { start: '', end: '' }) : undefined}
         />
@@ -1157,6 +1177,8 @@ function ItemLine({
   const due = d(item.due);
   const start = d(item.start) && due && d(item.start)! <= due ? d(item.start) : null;
   const itemDays = due ? countWorkingDays(item.start || item.due, item.due) : 0;
+  // Action items named "Go-live …" are milestones: a flag on their (end) date
+  const goLive = isGoLivePhase({ name: item.text });
   const late = !item.done && !!due && due < today;
   return (
     <div
@@ -1198,7 +1220,8 @@ function ItemLine({
           >
             {item.done && <Check className="w-3 h-3" strokeWidth={3} />}
           </button>
-          <span className={clsx('break-words min-w-0', item.done ? 'text-gray-400 line-through' : 'text-gray-800')} title={item.text}>
+          {goLive && <FinishFlag className="flex-none w-3.5 h-4" />}
+          <span className={clsx('break-words min-w-0', goLive && 'font-semibold', item.done ? 'text-gray-400 line-through' : 'text-gray-800')} title={item.text}>
             {item.text}
           </span>
           {late && <span className="flex-none px-1.5 py-0.5 rounded text-[11px] font-bold bg-red-100 text-red-700">LATE</span>}
@@ -1242,7 +1265,20 @@ function ItemLine({
         <span className="px-2 text-center tabular-nums text-gray-700">{itemDays || ''}</span>
       </div>
       <div className="relative" style={{ width: timelineW }}>
-        {start && due && start < due ? (
+        {goLive && due ? (
+          <div
+            className="absolute top-1/2 -translate-y-[60%] z-[4] flex items-start gap-1 pointer-events-none"
+            style={{ left: differenceInCalendarDays(due, startDate) * DAY + DAY / 2 - 4 }}
+            title={`${item.text}${item.owner ? ` — ${item.owner}` : ''}\n${fmt(item.due)}`}
+          >
+            <FinishFlag className={clsx('w-5 h-6', item.done && 'opacity-50')} />
+            <span className={clsx('text-[11px] font-bold leading-tight whitespace-nowrap', late ? 'text-red-700' : 'text-gray-800')}>
+              Go-live
+              <br />
+              <span className="font-semibold text-gray-500">{format(due, 'd MMM yy')}</span>
+            </span>
+          </div>
+        ) : start && due && start < due ? (
           // Start–end range: a slim bar in the status colour
           <div
             title={`${item.text}${item.owner ? ` — ${item.owner}` : ''}\n${fmt(item.start)} – ${fmt(item.due)}`}
