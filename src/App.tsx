@@ -153,6 +153,7 @@ function App() {
       autoMd: false,
       position: Math.max(-1, ...phases.map(p => p.position)) + 1,
       ...extra,
+      parentId: extra.parentId ?? null,
     };
     const tempId = -Date.now();
     savePhases(
@@ -172,15 +173,20 @@ function App() {
     const phases = currentPhases(release);
     const phase = phases.find(p => p.id === phaseId);
     if (!phase) return;
-    const items = actionRows.filter(a => a.phase === String(phaseId)).length;
-    const note = items ? `\n${items} action item(s) in it will move to "Other action items".` : '';
+    // Sub-phases go with their parent (on delete cascade); their action items lose the phase
+    const gone = new Set([phaseId, ...phases.filter(p => p.parentId === phaseId).map(p => p.id)].map(String));
+    const items = actionRows.filter(a => gone.has(a.phase)).length;
+    const subs = gone.size - 1;
+    const note =
+      (subs ? `\nIts ${subs} sub-phase(s) will be deleted too.` : '') +
+      (items ? `\n${items} action item(s) will move to "Other action items".` : '');
     if (!window.confirm(`Delete phase “${phase.name}” from “${release.name}”?${note}`)) return;
     savePhases(
       release,
-      phases.filter(p => p.id !== phaseId),
+      phases.filter(p => !gone.has(String(p.id))),
       async () => {
         await deletePhase(phaseId);
-        setActionRows(rows => rows.map(a => (a.phase === String(phaseId) ? { ...a, phase: '' } : a)));
+        setActionRows(rows => rows.map(a => (gone.has(a.phase) ? { ...a, phase: '' } : a)));
       },
       `Deleted phase “${phase.name}”`
     );
@@ -395,7 +401,9 @@ function App() {
             onProjectEdit={(release, patch) => saveRow(release, patch)}
             onPhaseDelete={handlePhaseDelete}
             onMoveActionItem={handleMoveActionItem}
-            onPhaseAdd={(release, name) => handlePhaseAdd(release, name)}
+            onPhaseAdd={(release, name, parent) =>
+              handlePhaseAdd(release, name, parent ? { parentId: parent.id, color: parent.color } : {})
+            }
             onProjectDelete={handleDelete}
           />
         )}

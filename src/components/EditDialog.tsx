@@ -75,6 +75,7 @@ export function EditDialog({ target, statusOptions, onSaveProject, onSavePhase, 
         {target.kind === 'phase' && (
           <PhaseForm
             phase={target.phase}
+            hasSubPhases={target.project.phases.some(p => p.parentId === target.phase.id)}
             onSave={patch => onSavePhase(target.project, target.phase.id, patch)}
             onDelete={onDeletePhase ? () => onDeletePhase(target.project, target.phase.id) : undefined}
             onClose={onClose}
@@ -170,11 +171,13 @@ function ProjectForm({
 
 function PhaseForm({
   phase,
+  hasSubPhases = false,
   onSave,
   onDelete,
   onClose,
 }: {
   phase: ProjectPhase;
+  hasSubPhases?: boolean;
   onSave: (patch: Partial<NewPhase>) => void;
   onDelete?: () => void;
   onClose: () => void;
@@ -203,8 +206,8 @@ function PhaseForm({
         // A date without its pair becomes a one-day phase
         const s = start || end;
         const en = end || start;
-        if (s !== phase.start) patch.start = s;
-        if (en !== phase.end) patch.end = en;
+        if (!hasSubPhases && s !== phase.start) patch.start = s;
+        if (!hasSubPhases && en !== phase.end) patch.end = en;
         if (autoMd !== phase.autoMd) patch.autoMd = autoMd;
         if (!autoMd && (Number(md) || 0) !== phase.md) patch.md = Number(md) || 0;
         if (color !== phase.color) patch.color = color;
@@ -221,7 +224,11 @@ function PhaseForm({
             <input className={input} value={owner} onChange={e => setOwner(e.target.value)} />
           </Field>
         </div>
-        {goLive ? (
+        {hasSubPhases ? (
+          <p className="text-sm text-gray-600 bg-violet-50 border border-violet-100 rounded-lg px-3 py-2">
+            Dates and work days come from the sub-phases ({fmtRange(phase.start, phase.end)}). Edit the sub-phases to change them.
+          </p>
+        ) : goLive ? (
           <Field label="Go-live date">
             <input
               type="date"
@@ -247,7 +254,7 @@ function PhaseForm({
             </div>
           </div>
         )}
-        {!goLive && (
+        {!goLive && !hasSubPhases && (
           <div>
             <span className="flex items-center justify-between text-sm font-medium text-gray-700 mb-1">
               MD
@@ -375,3 +382,5 @@ function ItemForm({
     </form>
   );
 }
+
+const fmtRange = (a: string, b: string) => (a && b ? `${a} – ${b}` : 'no dates yet');
