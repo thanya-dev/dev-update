@@ -248,14 +248,33 @@ export const phaseWorkDays = (p: Pick<ProjectPhase, 'start' | 'end'>) => countWo
 /** Phases that have sub-phases (their numbers come from the sub-phases). */
 export const hasSubPhases = (phases: Pick<ProjectPhase, 'id' | 'parentId'>[], id: number) => phases.some(p => p.parentId === id);
 
-/** Work days of a phase, a parent counting the sum of its sub-phases. */
+/** Working days (yyyy-MM-dd) covered by a dated phase; a one-sided date counts as a single day. */
+function workingDaySet(p: Pick<ProjectPhase, 'start' | 'end'>, into: Set<string>) {
+  const from = validDate(p.start || p.end);
+  const to = validDate(p.end || p.start);
+  if (!from || !to) return;
+  for (let d = from; d <= to; d = addDays(d, 1)) if (!isNonWorkingDay(d)) into.add(toISODate(d));
+}
+
+/**
+ * Work days of a phase on the calendar. A parent counts each working day once across the union of
+ * its sub-phases' ranges, so sub-phases running at the same time are not double-counted
+ * (MD is different: a parent's MD stays the sum of its sub-phases' effort).
+ */
 export const phaseTreeWorkDays = (phases: ProjectPhase[], p: ProjectPhase): number => {
-  const kids = phases.filter(c => c.parentId === p.id);
-  return kids.length ? kids.reduce((s, c) => s + phaseTreeWorkDays(phases, c), 0) : phaseWorkDays(p);
+  const leaves = (id: number): ProjectPhase[] =>
+    phases.filter(c => c.parentId === id).flatMap(c => (hasSubPhases(phases, c.id) ? leaves(c.id) : [c]));
+  const kids = leaves(p.id);
+  if (!kids.length) return phaseWorkDays(p);
+  const days = new Set<string>();
+  kids.forEach(c => workingDaySet(c, days));
+  return days.size;
 };
 
-/** Work days of a project: the sum over its phases (sub-phases instead of their parent), Go-live excluded. */
-export const projectWorkDays = (r: Pick<ReleaseData, 'phases'>) =>
-  r.phases
-    .filter(p => !isGoLivePhase(p) && !hasSubPhases(r.phases, p.id))
-    .reduce((sum, p) => sum + phaseWorkDays(p), 0);
+/** Work days of a project: the sum over its top-level phases (a parent counted as its union), Go-live excluded. */
+export const projectWorkDays = (r: Pick<ReleaseData, 'phases'>) => {
+  const ids = new Set(r.phases.map(p => p.id));
+  return r.phases
+    .filter(p => !isGoLivePhase(p) && (p.parentId == null || !ids.has(p.parentId)))
+    .reduce((sum, p) => sum + phaseTreeWorkDays(r.phases, p), 0);
+};

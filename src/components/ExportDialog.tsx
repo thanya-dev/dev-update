@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { X, Loader2, Download } from 'lucide-react';
 import clsx from 'clsx';
 import type { ReleaseData } from '../types';
-import { isGoLivePhase, phaseWorkDays, toISODate } from '../utils';
+import { isGoLivePhase, phaseTreeWorkDays, toISODate } from '../utils';
 import { entryColor, entryDateLabel, exportTimelinePptx, type TimelineEntry } from '../exportTimeline';
 import { FinishFlag } from './FinishFlag';
 
@@ -23,7 +23,7 @@ export function ExportDialog({ project, onClose }: { project: ReleaseData; onClo
     const out: Candidate[] = [];
     for (const p of project.phases) {
       const goLive = isGoLivePhase(p);
-      const days = phaseWorkDays(p);
+      const days = phaseTreeWorkDays(project.phases, p);
       out.push({
         key: `p:${p.id}`,
         kind: 'phase',
