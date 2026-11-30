@@ -2,7 +2,7 @@ import { useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import { Loader2, CheckCircle2, AlertCircle, X } from 'lucide-react';
 import type { ActionItem, ActionItemStatus, ProjectPhase, ReleaseData } from './types';
 import { ReleaseDetailModal } from './components/ReleaseDetailModal';
-import { FeatureUsageView } from './components/FeatureUsageView';
+import { TimelineView } from './components/TimelineView';
 import { FilterBar } from './components/FilterBar';
 import { ProjectFormModal } from './components/ProjectFormModal';
 import { PlanView } from './components/PlanView';
@@ -15,10 +15,10 @@ import { applyFilters, getFilterOptions, DEFAULT_FILTERS, type FilterState } fro
 import { countWorkingDays, withDerivedTotals, nextPhaseColor, sortGanttReleases, STATUS_OPTIONS } from './utils';
 
 type Toast = { kind: 'saving' | 'ok' | 'error'; message: string } | null;
-type ViewMode = 'plan' | 'usage';
+type ViewMode = 'plan' | 'timeline';
 
-/** The plan is the main page ('/' and the old '/plan' link); /usage opens feature usage. */
-const viewFromPath = (): ViewMode => (window.location.pathname.replace(/\/+$/, '') === '/usage' ? 'usage' : 'plan');
+/** The Gantt chart (plan) is the main page ('/' and the old '/plan' link); /timeline opens the Go-live timeline. */
+const viewFromPath = (): ViewMode => (window.location.pathname.replace(/\/+$/, '') === '/timeline' ? 'timeline' : 'plan');
 
 function App() {
   const [data, setData] = useState<ReleaseData[]>([]);
@@ -29,7 +29,7 @@ function App() {
   const [viewMode, setViewModeState] = useState<ViewMode>(viewFromPath);
   const setViewMode = (mode: ViewMode) => {
     setViewModeState(mode);
-    const path = mode === 'usage' ? '/usage' : '/';
+    const path = mode === 'timeline' ? '/timeline' : '/';
     if (window.location.pathname !== path) window.history.pushState(null, '', path);
   };
   useEffect(() => {
@@ -383,7 +383,7 @@ function App() {
 
   return (
     // The plan scrolls inside its own panel, so it needs a fixed-height page
-    <div className={`${viewMode === 'plan' ? 'h-screen' : 'min-h-screen'} bg-gray-50 font-sans flex flex-col`}>
+    <div className="h-screen bg-gray-50 font-sans flex flex-col">
       {/* Header */}
       <header className="bg-[#01082F] sticky top-0 z-30 shadow-md">
         <div className="w-full px-16 lg:px-24 py-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
@@ -400,19 +400,19 @@ function App() {
               className={`px-3 py-1.5 text-sm font-medium rounded-md transition-colors ${viewMode === 'plan' ? 'bg-white text-gray-900 shadow-sm' : 'text-gray-300 hover:text-white'}`}
               onClick={() => setViewMode('plan')}
             >
-              Plan
+              Gantt Chart
             </button>
             <button
-              className={`px-3 py-1.5 text-sm font-medium rounded-md transition-colors ${viewMode === 'usage' ? 'bg-white text-gray-900 shadow-sm' : 'text-gray-300 hover:text-white'}`}
-              onClick={() => setViewMode('usage')}
+              className={`px-3 py-1.5 text-sm font-medium rounded-md transition-colors ${viewMode === 'timeline' ? 'bg-white text-gray-900 shadow-sm' : 'text-gray-300 hover:text-white'}`}
+              onClick={() => setViewMode('timeline')}
             >
-              Usage
+              Timeline
             </button>
           </div>
         </div>
       </header>
 
-      {viewMode !== 'usage' && (
+      {viewMode === 'plan' && (
         <FilterBar
           filters={filters}
           onChange={setFilters}
@@ -425,12 +425,13 @@ function App() {
 
       {/* Main Content */}
       <main className="flex-1 overflow-hidden flex flex-col">
-        {viewMode === 'usage' ? (
-          <FeatureUsageView />
-        ) : loading ? (
+        {loading ? (
           <div className="flex-1 flex items-center justify-center">
             <div className="animate-spin rounded-full h-12 w-12 border-b-2 border-primary-600"></div>
           </div>
+        ) : viewMode === 'timeline' ? (
+          // Every feature with a Go-live date, whatever the Gantt filters are
+          <TimelineView projects={dataWithItems} onOpen={setSelectedRelease} />
         ) : (
           <PlanView
             data={filteredData}
@@ -455,7 +456,11 @@ function App() {
 
       {/* Modals */}
       {selectedRelease && (
-        <ReleaseDetailModal release={selectedRelease} onClose={() => setSelectedRelease(null)} />
+        <ReleaseDetailModal
+          release={selectedRelease}
+          onClose={() => setSelectedRelease(null)}
+          onGalleryChange={(release, gallery) => saveRow(release, { gallery })}
+        />
       )}
       {showAddForm && (
         <ProjectFormModal ownerSuggestions={options.owners} statusOptions={statusOptions} onSubmit={handleCreate} onClose={() => setShowAddForm(false)} />
