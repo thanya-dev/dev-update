@@ -122,7 +122,7 @@ export const ReleaseDetailModal: React.FC<Props> = ({ release, onClose, onGaller
   // Chart Data preparation
   const phases = release.phases
     .filter(p => !isGoLivePhase(p))
-    .map(p => ({ label: p.name, start: p.start, end: p.end, owner: p.owner, days: phaseTreeWorkDays(release.phases, p), color: phaseColor(p.color).hex }))
+    .map(p => ({ label: p.name, start: p.start, end: p.end, owner: p.owner, days: phaseTreeWorkDays(release.phases, p, release.actionItems), color: phaseColor(p.color).hex }))
     .filter(p => p.start && p.end);
 
   const maxPhaseTime = phases.length > 0 ? Math.max(...phases.map(p => parseISO(p.end).getTime())) : 0;
