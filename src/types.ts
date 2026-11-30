@@ -12,6 +12,8 @@ export interface ProjectPhase {
   /** When true, md is always the working days between start and end. */
   autoMd: boolean;
   position: number;
+  /** Parent phase id for a sub-phase; null for a top-level phase. A parent's dates come from its sub-phases. */
+  parentId: number | null;
 }
 
 export interface ReleaseData {

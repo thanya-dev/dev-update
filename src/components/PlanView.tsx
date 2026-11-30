@@ -1,4 +1,4 @@
-import { Fragment, createContext, useContext, useLayoutEffect, useMemo, useRef, useState, type DragEvent } from 'react';
+import { Fragment, createContext, useContext, useLayoutEffect, useMemo, useRef, useState, type DragEvent, type ReactNode } from 'react';
 import { ChevronDown, ChevronRight, Check, AlertTriangle, GripVertical, ArrowUp, ArrowDown, Plus, Pencil, Presentation } from 'lucide-react';
 import { addDays, differenceInCalendarDays, format, isSameDay, isValid, parseISO, startOfDay } from 'date-fns';
 import clsx from 'clsx';
@@ -11,6 +11,7 @@ import {
   isOverdue,
   phaseColor,
   projectWorkDays,
+  phaseTreeWorkDays,
   sortGanttReleases,
   statusColors,
   newActionItemId,
@@ -38,8 +39,8 @@ interface Props {
   onPhaseDelete?: (release: ReleaseData, phaseId: number) => void;
   /** Move an action item to another place: any phase of any project ('' = no phase), before/after another item. */
   onMoveActionItem?: (itemId: string, toProjectId: number, toPhase: string, targetItemId?: string, place?: 'before' | 'after') => void;
-  /** Add a new (empty) phase at the end of a project. */
-  onPhaseAdd?: (release: ReleaseData, name: string) => void;
+  /** Add a new (empty) phase at the end of a project, or a sub-phase under `parent`. */
+  onPhaseAdd?: (release: ReleaseData, name: string, parent?: ProjectPhase) => void;
   onProjectDelete?: (release: ReleaseData) => void;
 }
 
@@ -452,6 +453,8 @@ function ProjectBlock({
   onPhaseAdd,
 }: BlockProps) {
   const [addingPhase, setAddingPhase] = useState(false);
+  /** Parent phase whose "new sub-phase" field is open. */
+  const [addingSub, setAddingSub] = useState<number | null>(null);
   const items = project.actionItems ?? [];
   const phaseIds = new Set(project.phases.map(p => String(p.id)));
   const otherItems = items.filter(a => !a.phase || !phaseIds.has(a.phase));
@@ -489,6 +492,71 @@ function ProjectBlock({
     const id = dragIdRef();
     if (id) onMoveActionItem?.(id, project.id, '');
   });
+  // Phases as a tree: top-level phases, each followed by its sub-phases (numbered 1.3.1, 1.3.2 …)
+  const phaseIdSet = new Set(project.phases.map(p => p.id));
+  const topPhases = project.phases.filter(p => p.parentId == null || !phaseIdSet.has(p.parentId));
+  const childrenOf = (id: number) => project.phases.filter(p => p.parentId === id);
+  const renderPhase = (phase: ProjectPhase, label: string, depth: number): ReactNode => {
+    const kids = childrenOf(phase.id);
+    return (
+      <Fragment key={phase.id}>
+        <PhaseLine
+          project={project}
+          phase={phase}
+          num={label}
+          depth={depth}
+          hasChildren={kids.length > 0}
+          workDays={phaseTreeWorkDays(project.phases, phase)}
+          startDate={startDate}
+          timelineW={timelineW}
+          onPhaseChange={onPhaseChange}
+          onEdit={onEdit ? () => onEdit({ kind: 'phase', project, phase }) : undefined}
+          onAddItem={onActionItemsChange ? () => setAddingTo(String(phase.id)) : undefined}
+          onAddSub={onPhaseAdd && depth === 0 && !isGoLivePhase(phase) ? () => setAddingSub(phase.id) : undefined}
+          onDropItem={onMoveActionItem ? id => onMoveActionItem(id, project.id, String(phase.id)) : undefined}
+        />
+        {newItemFor(String(phase.id))}
+        {items
+          .filter(a => a.phase === String(phase.id))
+          .map(item => (
+            <ItemLine
+              key={item.id}
+              item={item}
+              indent={depth}
+              today={today}
+              startDate={startDate}
+              timelineW={timelineW}
+              onToggleDone={onActionItemsChange ? () => toggleDone(item) : undefined}
+              onStatus={onActionItemsChange ? st => setItemStatus(item, st) : undefined}
+              onEdit={onEdit ? () => onEdit({ kind: 'item', project, item }) : undefined}
+              onDropItem={onMoveActionItem ? (id, place) => onMoveActionItem(id, project.id, item.phase ?? '', item.id, place) : undefined}
+            />
+          ))}
+        {kids.map((c, j) => renderPhase(c, `${label}.${j + 1}`, depth + 1))}
+        {addingSub === phase.id && onPhaseAdd && (
+          <div className="flex border-b border-gray-200 min-h-9">
+            <div
+              className={clsx(COLS, 'sticky left-0 z-[25] py-1 shadow-[0_1px_0_#e5e7eb,0_-1px_0_#e5e7eb] bg-white border-r-2 border-gray-300 items-center')}
+              style={{ width: LEFT_W }}
+            >
+              <span />
+              <span className="pr-2 pl-7" style={{ gridColumn: 'span 3' }}>
+                <PhaseNameInput
+                  placeholder={`Sub-phase of ${phase.name} — press Enter`}
+                  onDone={name => {
+                    setAddingSub(null);
+                    if (name) onPhaseAdd(project, name, phase);
+                  }}
+                />
+              </span>
+            </div>
+            <div style={{ width: timelineW }} />
+          </div>
+        )}
+      </Fragment>
+    );
+  };
+
   const newItemFor = (phase: string) =>
     adding === phase && onActionItemsChange ? (
       <NewItemLine
@@ -662,37 +730,7 @@ function ProjectBlock({
 
       {!collapsed && (
         <>
-          {project.phases.map((phase, k) => (
-            <Fragment key={phase.id}>
-              <PhaseLine
-                project={project}
-                phase={phase}
-                num={`${num}.${k + 1}`}
-                startDate={startDate}
-                timelineW={timelineW}
-                onPhaseChange={onPhaseChange}
-                onEdit={onEdit ? () => onEdit({ kind: 'phase', project, phase }) : undefined}
-                onAddItem={onActionItemsChange ? () => setAddingTo(String(phase.id)) : undefined}
-                onDropItem={onMoveActionItem ? id => onMoveActionItem(id, project.id, String(phase.id)) : undefined}
-              />
-              {newItemFor(String(phase.id))}
-              {items
-                .filter(a => a.phase === String(phase.id))
-                .map(item => (
-                  <ItemLine
-                    key={item.id}
-                    item={item}
-                    today={today}
-                    startDate={startDate}
-                    timelineW={timelineW}
-                    onToggleDone={onActionItemsChange ? () => toggleDone(item) : undefined}
-                    onStatus={onActionItemsChange ? st => setItemStatus(item, st) : undefined}
-                    onEdit={onEdit ? () => onEdit({ kind: 'item', project, item }) : undefined}
-                    onDropItem={onMoveActionItem ? (id, place) => onMoveActionItem(id, project.id, item.phase ?? '', item.id, place) : undefined}
-                  />
-                ))}
-            </Fragment>
-          ))}
+          {topPhases.map((phase, k) => renderPhase(phase, `${num}.${k + 1}`, 0))}
           {onPhaseAdd && (
             <div className="flex border-b border-gray-200 min-h-9">
               <div
@@ -771,29 +809,39 @@ function PhaseLine({
   project,
   phase,
   num,
+  depth = 0,
+  hasChildren = false,
+  workDays: totalDays,
   startDate,
   timelineW,
   onPhaseChange,
   onEdit,
   onAddItem,
+  onAddSub,
   onDropItem,
 }: {
   project: ReleaseData;
   phase: ProjectPhase;
   num: string;
+  depth?: number;
+  /** Dates come from the sub-phases: bar is read-only. */
+  hasChildren?: boolean;
+  workDays?: number;
   startDate: Date;
   timelineW: number;
   onPhaseChange?: Props['onPhaseChange'];
   onEdit?: () => void;
   onAddItem?: () => void;
+  onAddSub?: () => void;
   onDropItem?: (itemId: string) => void;
 }) {
   const dnd = useContext(ItemDnDContext);
   const drop = useItemDrop(`phase:${phase.id}`, false, () => dnd?.dragId && onDropItem?.(dnd.dragId));
   const goLive = isGoLivePhase(phase);
   const color = phaseColor(phase.color);
-  const workDays = countWorkingDays(phase.start || phase.end, phase.end || phase.start);
-  const canCreate = !!onPhaseChange && !phase.start && !phase.end;
+  const workDays = totalDays ?? countWorkingDays(phase.start || phase.end, phase.end || phase.start);
+  const canCreate = !!onPhaseChange && !hasChildren && !phase.start && !phase.end;
+  const editBar = onPhaseChange && !hasChildren;
   return (
     <div className={clsx('flex border-b border-gray-200 group/row', ROW, goLive && 'bg-emerald-50/50', onDropItem && drop.className)} {...(onDropItem ? drop.props : {})}>
       <div
@@ -801,10 +849,14 @@ function PhaseLine({
         style={{ width: LEFT_W }}
       >
         <span className="px-2 tabular-nums whitespace-nowrap text-gray-600">{num}</span>
-        <span className="relative flex items-center gap-2 px-2 min-w-0">
-          {goLive ? <FinishFlag className="flex-none w-3.5 h-4" /> : <span className={clsx('flex-none w-3 h-3 rounded-sm', color.bg)} />}
-          <span className={clsx('break-words min-w-0', goLive && 'font-bold')}>{phase.name}</span>
-          {(onEdit || onAddItem) && (
+        <span className="relative flex items-center gap-2 px-2 min-w-0" style={{ paddingLeft: 8 + depth * 20 }}>
+          {goLive ? (
+            <FinishFlag className="flex-none w-3.5 h-4" />
+          ) : (
+            <span className={clsx('flex-none rounded-sm', depth ? 'w-2.5 h-2.5 opacity-80' : 'w-3 h-3', color.bg)} />
+          )}
+          <span className={clsx('break-words min-w-0', goLive && 'font-bold', hasChildren && 'font-semibold', depth > 0 && 'text-gray-700')}>{phase.name}</span>
+          {(onEdit || onAddItem || onAddSub) && (
             <span className={clsx(HOVER_TOOLS, 'top-1/2 -translate-y-1/2 group-hover/row:flex')}>
               {onEdit && <EditButton label="Edit phase" onClick={onEdit} />}
               {onAddItem && (
@@ -815,6 +867,16 @@ function PhaseLine({
                   className="flex items-center gap-0.5 px-1.5 py-0.5 rounded-md text-xs font-medium text-blue-700 hover:bg-blue-100"
                 >
                   <Plus className="w-3.5 h-3.5" /> Action
+                </button>
+              )}
+              {onAddSub && (
+                <button
+                  type="button"
+                  title={`Add a sub-phase under ${phase.name}`}
+                  onClick={onAddSub}
+                  className="flex items-center gap-0.5 px-1.5 py-0.5 rounded-md text-xs font-medium text-violet-700 hover:bg-violet-100"
+                >
+                  <Plus className="w-3.5 h-3.5" /> Sub-phase
                 </button>
               )}
             </span>
@@ -849,10 +911,10 @@ function PhaseLine({
           md={phase.md}
           timelineStartDate={startDate}
           dayWidth={DAY}
-          colorClass={color.bg}
           finish={goLive}
-          onChange={onPhaseChange ? (start, end) => onPhaseChange(project, phase.id, { start, end }) : undefined}
-          onClear={onPhaseChange ? () => onPhaseChange(project, phase.id, { start: '', end: '' }) : undefined}
+          colorClass={hasChildren ? clsx(color.bg, 'opacity-50') : color.bg}
+          onChange={editBar ? (start, end) => onPhaseChange!(project, phase.id, { start, end }) : undefined}
+          onClear={editBar ? () => onPhaseChange!(project, phase.id, { start: '', end: '' }) : undefined}
         />
       </div>
     </div>
@@ -861,6 +923,7 @@ function PhaseLine({
 
 function ItemLine({
   item,
+  indent = 0,
   today,
   startDate,
   timelineW,
@@ -877,6 +940,7 @@ function ItemLine({
   onStatus?: (status: ActionItemStatus) => void;
   onEdit?: () => void;
   onDropItem?: (itemId: string, place: 'before' | 'after') => void;
+  indent?: number;
 }) {
   const dnd = useContext(ItemDnDContext);
   const drop = useItemDrop(`item:${item.id}`, true, place => {
@@ -897,7 +961,7 @@ function ItemLine({
         style={{ width: LEFT_W }}
       >
         <span />
-        <span className="relative flex items-center gap-2 pl-4 pr-2 min-w-0">
+        <span className="relative flex items-center gap-2 pl-4 pr-2 min-w-0" style={{ paddingLeft: 16 + indent * 20 }}>
           <span
             draggable={canDrag}
             onDragStart={e => {
@@ -1049,12 +1113,12 @@ function NewItemLine({
 }
 
 /** Name field for a new phase: Enter (or clicking away) adds it, Esc cancels. */
-function PhaseNameInput({ onDone }: { onDone: (name: string | null) => void }) {
+function PhaseNameInput({ onDone, placeholder }: { onDone: (name: string | null) => void; placeholder?: string }) {
   const [value, setValue] = useState('');
   return (
     <input
       autoFocus
-      placeholder="Phase name, e.g. Hypercare — press Enter"
+      placeholder={placeholder ?? 'Phase name, e.g. Hypercare — press Enter'}
       value={value}
       onChange={e => setValue(e.target.value)}
       onBlur={() => onDone(value.trim() || null)}

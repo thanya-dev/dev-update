@@ -31,6 +31,7 @@ type PhaseDraft = NewPhase & { key: number };
 let draftKey = 0;
 const draft = (p: Pick<NewPhase, 'name' | 'color' | 'autoMd'>): PhaseDraft => ({
   key: ++draftKey,
+  parentId: null,
   owner: '',
   start: '',
   end: '',

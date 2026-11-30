@@ -181,8 +181,16 @@ export const phaseMd = (p: Pick<ProjectPhase, 'start' | 'end' | 'md' | 'autoMd'>
 
 /** Fills in each phase's effective MD and the project's totalMd / releaseDate (Go-live) / firstWorkDate / lastWorkDate. */
 export function withDerivedTotals<T extends ReleaseData>(r: T): T {
-  const phases = r.phases.map(p => ({ ...p, md: phaseMd(p) }));
-  const totalMd = Math.round(phases.reduce((sum, p) => sum + p.md, 0) * 100) / 100;
+  const own = r.phases.map(p => ({ ...p, md: phaseMd(p) }));
+  // A phase with sub-phases spans them: earliest start, latest end, MD = their sum
+  const phases = own.map(p => {
+    const kids = own.filter(c => c.parentId === p.id);
+    if (!kids.length) return p;
+    const span = deriveWorkSpan(kids);
+    return { ...p, start: span.firstWorkDate, end: span.lastWorkDate, md: kids.reduce((s, c) => s + c.md, 0) };
+  });
+  const isParent = (p: ProjectPhase) => phases.some(c => c.parentId === p.id);
+  const totalMd = Math.round(phases.filter(p => !isParent(p)).reduce((sum, p) => sum + p.md, 0) * 100) / 100;
   const releaseDate = goLiveDate(findGoLivePhase(phases));
   return { ...r, phases, totalMd, releaseDate, ...deriveWorkSpan(phases) };
 }
@@ -237,6 +245,17 @@ export const statusColors: Record<string, string> = {
 /** Work days of a phase: working days between its dates (one-day phases count 1; no dates = 0). */
 export const phaseWorkDays = (p: Pick<ProjectPhase, 'start' | 'end'>) => countWorkingDays(p.start || p.end, p.end || p.start);
 
-/** Work days of a project: the sum over its phases, Go-live excluded (it is a milestone day). */
+/** Phases that have sub-phases (their numbers come from the sub-phases). */
+export const hasSubPhases = (phases: Pick<ProjectPhase, 'id' | 'parentId'>[], id: number) => phases.some(p => p.parentId === id);
+
+/** Work days of a phase, a parent counting the sum of its sub-phases. */
+export const phaseTreeWorkDays = (phases: ProjectPhase[], p: ProjectPhase): number => {
+  const kids = phases.filter(c => c.parentId === p.id);
+  return kids.length ? kids.reduce((s, c) => s + phaseTreeWorkDays(phases, c), 0) : phaseWorkDays(p);
+};
+
+/** Work days of a project: the sum over its phases (sub-phases instead of their parent), Go-live excluded. */
 export const projectWorkDays = (r: Pick<ReleaseData, 'phases'>) =>
-  r.phases.filter(p => !isGoLivePhase(p)).reduce((sum, p) => sum + phaseWorkDays(p), 0);
+  r.phases
+    .filter(p => !isGoLivePhase(p) && !hasSubPhases(r.phases, p.id))
+    .reduce((sum, p) => sum + phaseWorkDays(p), 0);
