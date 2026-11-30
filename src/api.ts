@@ -13,9 +13,8 @@ function check<T>({ data, error }: { data: T; error: { message: string } | null 
 
 // --- manday ---
 
-/** ReleaseData field -> manday column (phases and totals are not stored on manday). */
+/** ReleaseData field -> manday column (phases, totals and the release date are not stored on manday). */
 const RELEASE_COLUMNS = {
-  releaseDate: 'release_date',
   name: 'name',
   type: 'type',
   status: 'status',
@@ -31,7 +30,8 @@ function fromDbRelease(r: DbRow): ReleaseData {
   const out: Record<string, unknown> = { id: Number(r.id) };
   for (const f of RELEASE_FIELDS) out[f] = r[RELEASE_COLUMNS[f]] ?? '';
   out.phases = ((r.project_phases as DbRow[] | undefined) ?? []).map(fromDbPhase).sort(byPosition);
-  // Filled in by withDerivedTotals (utils.ts)
+  // Filled in by withDerivedTotals (utils.ts); releaseDate comes from the Go-live phase
+  out.releaseDate = '';
   out.totalMd = 0;
   out.firstWorkDate = '';
   out.lastWorkDate = '';

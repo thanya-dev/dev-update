@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { ChevronRight, ChevronDown, AlertTriangle, Trash2, ListTodo, Flag, Eraser, Pencil, GripVertical, Plus, ArrowUp, ArrowDown, MoreHorizontal } from 'lucide-react';
+import { ChevronRight, ChevronDown, AlertTriangle, Trash2, ListTodo, Eraser, Pencil, GripVertical, Plus, ArrowUp, ArrowDown, MoreHorizontal } from 'lucide-react';
 import { parseISO, differenceInCalendarDays, isValid, format, addDays } from 'date-fns';
 import * as Tooltip from '@radix-ui/react-tooltip';
 import clsx from 'clsx';
@@ -7,7 +7,8 @@ import type { ActionItem, ReleaseData } from '../types';
 import { ActionItemsPanel } from './ActionItemsPanel';
 import { ActionItemMarker, groupByDue } from './ActionItemMarker';
 import { GanttPhaseBar } from './GanttPhaseBar';
-import { checkDateConflicts, formatMD, phaseColor, toISODate } from '../utils';
+import { checkDateConflicts, formatMD, isGoLivePhase, phaseColor, toISODate } from '../utils';
+import { FinishFlag } from './FinishFlag';
 import { PhaseEditForm } from './PhaseEditForm';
 import { useDayDrag } from '../hooks/useDayDrag';
 import { StatusPicker } from './StatusPicker';
@@ -317,7 +318,7 @@ export function GanttProjectRow({
             />
           )}
 
-          {/* Release Milestone */}
+          {/* Go-live = release date: finish flag (drag or right-click to move) */}
           {isReleaseDateValid && (
             <Tooltip.Provider delayDuration={200}>
               <Tooltip.Root open={milestoneDrag ? false : undefined}>
@@ -325,38 +326,37 @@ export function GanttProjectRow({
                   <div
                     {...(onReleaseDateChange ? milestoneBind : {})}
                     className={clsx(
-                      "absolute top-1/2 -translate-y-1/2 z-10 select-none touch-none",
-                      onReleaseDateChange ? (milestoneDrag ? "cursor-grabbing" : "cursor-grab") : "cursor-help"
+                      "absolute top-1/2 -translate-y-[70%] z-10 select-none touch-none transition-transform hover:scale-110",
+                      onReleaseDateChange ? (milestoneDrag ? "cursor-grabbing scale-110" : "cursor-grab") : "cursor-help"
                     )}
-                    style={{ left: releaseOffsetDays * dayWidth + (dayWidth / 2) }}
+                    // The pole stands on the middle of the day
+                    style={{ left: releaseOffsetDays * dayWidth + dayWidth / 2 - 4 }}
                   >
-                    <div
-                      className={clsx(
-                        "absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-4 h-4 rotate-45 border-2 shadow-sm transition-transform hover:scale-125",
-                        isOverdue || hasPostReleaseWork ? "bg-red-500 border-red-600" : "bg-emerald-500 border-emerald-600"
-                      )}
-                    />
-                    <div className="absolute top-3 left-1/2 -translate-x-1/2 text-[9px] font-bold text-gray-500 whitespace-nowrap pointer-events-none">
-                      {format(shownReleaseDate!, 'dd MMM yy')}
+                    <FinishFlag className="w-5 h-6" />
+                    <div className="absolute top-full left-1 -translate-x-1/2 mt-px flex flex-col items-center text-[9px] font-bold leading-tight whitespace-nowrap pointer-events-none">
+                      <span className={isOverdue || hasPostReleaseWork ? 'text-red-600' : 'text-gray-900'}>Go-live</span>
+                      <span className={isOverdue || hasPostReleaseWork ? 'text-red-500' : 'text-gray-500'}>
+                        {format(shownReleaseDate!, 'dd MMM yy')}
+                      </span>
                     </div>
                   </div>
                 </Tooltip.Trigger>
                 <Tooltip.Portal>
                   <Tooltip.Content className="bg-gray-900 text-white text-xs px-3 py-2 rounded-md shadow-xl z-50">
-                    <div className="font-semibold mb-1">{release.name} (Milestone)</div>
+                    <div className="font-semibold mb-1">{release.name} — Go-live</div>
                     <div className="flex justify-between gap-4">
                       <span className="text-gray-400">Date:</span>
                       <span>{format(releaseDateObj, 'dd MMM yyyy')}</span>
                     </div>
-                    {onReleaseDateChange && <div className="text-gray-400 mt-1">Drag or right-click to change release date</div>}
                     <div className="flex justify-between gap-4">
                       <span className="text-gray-400">Status:</span>
                       <span className={isOverdue ? 'text-red-400 font-medium' : ''}>{isOverdue ? 'Overdue' : release.status}</span>
                     </div>
+                    {onReleaseDateChange && <div className="text-gray-400 mt-1">Drag or right-click to change the Go-live date</div>}
                     {hasPostReleaseWork && (
                       <div className="mt-1 pt-1 border-t border-gray-700 text-amber-400 flex items-center gap-1">
                         <AlertTriangle className="w-3 h-3" />
-                        Has post-release work
+                        Has work after Go-live
                       </div>
                     )}
                     <Tooltip.Arrow className="fill-gray-900" />
@@ -376,7 +376,7 @@ export function GanttProjectRow({
               }}
             >
               <div className="absolute -top-4 left-2 text-[10px] font-medium text-red-500 whitespace-nowrap flex items-center gap-1">
-                <AlertTriangle className="w-3 h-3" /> Post-release work
+                <AlertTriangle className="w-3 h-3" /> Work after Go-live
               </div>
             </div>
           )}
@@ -391,14 +391,14 @@ export function GanttProjectRow({
           items={[
             ...(releaseMenu.day !== release.releaseDate
               ? [{
-                  label: `Set release date to ${format(parseISO(releaseMenu.day), 'd MMM yyyy')}`,
-                  icon: <Flag className="w-4 h-4 text-emerald-600" />,
+                  label: `Set Go-live to ${format(parseISO(releaseMenu.day), 'd MMM yyyy')}`,
+                  icon: <FinishFlag className="w-4 h-4" />,
                   onSelect: () => onReleaseDateChange(release, releaseMenu.day),
                 }]
               : []),
             ...(release.releaseDate
               ? [{
-                  label: 'Clear release date',
+                  label: 'Clear Go-live date',
                   icon: <Eraser className="w-4 h-4" />,
                   danger: true,
                   onSelect: () => onReleaseDateChange(release, ''),
@@ -477,7 +477,11 @@ export function GanttProjectRow({
                   >
                     <div className="flex-1 min-w-0 flex flex-col justify-center">
                       <span className="text-xs text-gray-600 font-medium leading-tight flex items-center gap-1.5">
-                        <span className={clsx('flex-none w-2 h-2 rounded-sm', color.bg)} />
+                        {isGoLivePhase(phase) ? (
+                          <FinishFlag className="flex-none w-3 h-3.5 -my-0.5" />
+                        ) : (
+                          <span className={clsx('flex-none w-2 h-2 rounded-sm', color.bg)} />
+                        )}
                         <span className="truncate">{phase.name}</span>
                         {phaseItems.length > 0 && (
                           <span
@@ -519,12 +523,14 @@ export function GanttProjectRow({
                   </div>
                   <div
                     className={clsx("flex-1 relative", canCreate && phase.id > 0 && "cursor-copy hover:bg-gray-100/70")}
-                    title={canCreate ? `Click to add ${phase.name} dates` : undefined}
+                    title={canCreate ? (isGoLivePhase(phase) ? 'Click a day to plant the Go-live flag' : `Click to add ${phase.name} dates`) : undefined}
                     onClick={canCreate && phase.id > 0 ? (e) => {
                       // Drop a 5-day bar starting on the clicked day
                       const x = e.clientX - e.currentTarget.getBoundingClientRect().left;
                       const day = addDays(timelineStartDate, Math.floor(x / dayWidth));
-                      onPhaseChange!(release, phase.id, { start: toISODate(day), end: toISODate(addDays(day, 4)) });
+                      // Go-live is a single-day flag; other phases start as a 5-day bar
+                      const end = isGoLivePhase(phase) ? day : addDays(day, 4);
+                      onPhaseChange!(release, phase.id, { start: toISODate(day), end: toISODate(end) });
                     } : undefined}
                   >
                     <GanttPhaseBar
@@ -536,6 +542,7 @@ export function GanttProjectRow({
                       timelineStartDate={timelineStartDate}
                       dayWidth={dayWidth}
                       colorClass={color.bg}
+                      finish={isGoLivePhase(phase)}
                       onChange={onPhaseChange && phase.id > 0 ? (start, end) => onPhaseChange(release, phase.id, { start, end }) : undefined}
                       onClear={onPhaseChange && phase.id > 0 ? () => onPhaseChange(release, phase.id, { start: '', end: '' }) : undefined}
                     />
@@ -608,7 +615,7 @@ function ReleaseDateForm({ initial, onSave }: { initial: string; onSave: (date: 
         if (value) onSave(value);
       }}
     >
-      <span className="block text-[11px] font-medium text-gray-500 mb-1">Release date</span>
+      <span className="block text-[11px] font-medium text-gray-500 mb-1">Go-live date</span>
       <div className="flex gap-1.5">
         <input
           type="date"

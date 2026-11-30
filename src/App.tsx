@@ -12,7 +12,7 @@ import {
   fetchActionItems, createActionItem, updateActionItem, deleteActionItem, type ActionItemRow,
 } from './api';
 import { applyFilters, getFilterOptions, DEFAULT_FILTERS, type FilterState } from './filters';
-import { countWorkingDays, withDerivedTotals, nextPhaseColor, sortGanttReleases, STATUS_OPTIONS } from './utils';
+import { countWorkingDays, withDerivedTotals, nextPhaseColor, findGoLivePhase, sortGanttReleases, STATUS_OPTIONS } from './utils';
 
 type Toast = { kind: 'saving' | 'ok' | 'error'; message: string } | null;
 
@@ -70,15 +70,17 @@ function App() {
       .catch(err => console.error('Could not load project statuses', err));
   }, [reload, reloadActionItems]);
 
-  const options = useMemo(() => getFilterOptions(data, statusOptions.map(s => s.status)), [data, statusOptions]);
+  /** Projects with totals and the release date (Go-live) filled in from their phases. */
+  const derived = useMemo(() => data.map(withDerivedTotals), [data]);
+  const options = useMemo(() => getFilterOptions(derived, statusOptions.map(s => s.status)), [derived, statusOptions]);
   const dataWithItems = useMemo(() => {
     const byProject = new Map<number, ActionItemRow[]>();
     for (const a of actionRows) byProject.set(a.projectId, [...(byProject.get(a.projectId) ?? []), a]);
-    return data.map(withDerivedTotals).map(r => {
+    return derived.map(r => {
       const rows = (byProject.get(r.id) ?? []).sort((a, b) => a.order - b.order || a.id - b.id);
       return { ...r, actionItems: rows.map(({ id, text, owner, due, done, phase }) => ({ id: String(id), text, owner, due, done, phase })) };
     });
-  }, [data, actionRows]);
+  }, [derived, actionRows]);
   const filteredData = useMemo(() => applyFilters(dataWithItems, filters), [dataWithItems, filters]);
 
   /** Optimistically applies `localPatch`, sends `remotePatch` to Supabase, rolls back on failure. */
@@ -125,7 +127,7 @@ function App() {
     savePhases(release, phases.map(p => (p.id === phaseId ? merged : p)), () => updatePhase(phaseId, remote));
   };
 
-  const handlePhaseAdd = (release: ReleaseData, name: string) => {
+  const handlePhaseAdd = (release: ReleaseData, name: string, extra: Partial<NewPhase> = {}) => {
     const phases = currentPhases(release);
     const fields: NewPhase = {
       name,
@@ -136,6 +138,7 @@ function App() {
       md: 0,
       autoMd: false,
       position: Math.max(-1, ...phases.map(p => p.position)) + 1,
+      ...extra,
     };
     const tempId = -Date.now();
     savePhases(
@@ -215,7 +218,12 @@ function App() {
     }
   };
 
-  const handleReleaseDateChange = (release: ReleaseData, releaseDate: string) => saveRow(release, { releaseDate });
+  /** The release date is the Go-live phase's day; a project without one gets a Go-live phase. */
+  const handleReleaseDateChange = (release: ReleaseData, date: string) => {
+    const goLive = findGoLivePhase(currentPhases(release));
+    if (goLive) return handlePhaseChange(release, goLive.id, { start: date, end: date });
+    if (date) handlePhaseAdd(release, 'Go-live', { start: date, end: date, color: 'teal' });
+  };
 
   /**
    * The panel hands back the project's whole new list; diff it against what we have and send

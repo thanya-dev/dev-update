@@ -16,6 +16,7 @@ export interface ProjectPhase {
 
 export interface ReleaseData {
   id: number;
+  /** The Go-live phase's date (derived in the app, not stored). */
   releaseDate: string;
   name: string;
   type: string;

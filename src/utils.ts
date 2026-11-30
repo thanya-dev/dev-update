@@ -117,6 +117,15 @@ export const PHASE_COLORS: Record<string, { label: string; bg: string; hex: stri
 
 export const phaseColor = (key: string) => PHASE_COLORS[key] ?? PHASE_COLORS.slate;
 
+/** Go-live phases are drawn as a finish line (checkered end + flag). Matched by name: "Go-live", "Go live", "GoLive". */
+export const isGoLivePhase = (p: { name: string }) => /^\s*go[\s-]*live\b/i.test(p.name);
+
+/** The project's Go-live phase — its date is the release date. */
+export const findGoLivePhase = <P extends { name: string }>(phases: P[]) => phases.find(isGoLivePhase);
+
+/** Go-live day: the phase's end, or its start when there is no end. '' when unset. */
+export const goLiveDate = (p?: { start: string; end: string }) => (p ? p.end || p.start : '');
+
 /** Next palette colour not yet used by the project (cycles when all are taken). */
 export function nextPhaseColor(phases: Pick<ProjectPhase, 'color'>[]): string {
   const keys = Object.keys(PHASE_COLORS);
@@ -170,11 +179,12 @@ export function deriveWorkSpan(phases: Pick<ProjectPhase, 'start' | 'end'>[]): {
 export const phaseMd = (p: Pick<ProjectPhase, 'start' | 'end' | 'md' | 'autoMd'>) =>
   p.autoMd && p.start && p.end ? countWorkingDays(p.start, p.end) : Number(p.md) || 0;
 
-/** Fills in each phase's effective MD and the project's totalMd / firstWorkDate / lastWorkDate. */
+/** Fills in each phase's effective MD and the project's totalMd / releaseDate (Go-live) / firstWorkDate / lastWorkDate. */
 export function withDerivedTotals<T extends ReleaseData>(r: T): T {
   const phases = r.phases.map(p => ({ ...p, md: phaseMd(p) }));
   const totalMd = Math.round(phases.reduce((sum, p) => sum + p.md, 0) * 100) / 100;
-  return { ...r, phases, totalMd, ...deriveWorkSpan(phases) };
+  const releaseDate = goLiveDate(findGoLivePhase(phases));
+  return { ...r, phases, totalMd, releaseDate, ...deriveWorkSpan(phases) };
 }
 
 /** Earliest and latest date a project touches, for date-range filtering. */

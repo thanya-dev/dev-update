@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { X, Loader2, Plus, Trash2 } from 'lucide-react';
 import clsx from 'clsx';
 import type { ReleaseData } from '../types';
-import { DEFAULT_PHASES, PHASE_COLORS, TYPE_OPTIONS, nextPhaseColor, phaseColor, phaseMd } from '../utils';
+import { DEFAULT_PHASES, PHASE_COLORS, TYPE_OPTIONS, isGoLivePhase, nextPhaseColor, phaseColor, phaseMd } from '../utils';
 import type { NewPhase, StatusOption } from '../api';
 
 type NewRelease = Omit<ReleaseData, 'id' | 'phases'>;
@@ -125,10 +125,6 @@ export function ProjectFormModal({ ownerSuggestions, statusOptions, onSubmit, on
                 {statusOptions.map(s => <option key={s.status} value={s.status} title={s.description}>{s.status}</option>)}
               </select>
             </label>
-            <label className="text-sm">
-              <span className="block text-gray-600 mb-1">Release date</span>
-              <input type="date" className={inputCls} value={form.releaseDate} onChange={e => set('releaseDate', e.target.value)} />
-            </label>
             <div className="text-sm">
               <span className="block text-gray-600 mb-1">Total MD</span>
               <div className="px-2.5 py-1.5 text-gray-900 font-medium tabular-nums">{totalMd.toFixed(2)}</div>
@@ -159,14 +155,27 @@ export function ProjectFormModal({ ownerSuggestions, statusOptions, onSubmit, on
                     value={p.owner}
                     onChange={e => setPhase(p.key, { owner: e.target.value })}
                   />
-                  <input type="date" className={inputCls} value={p.start} onChange={e => setPhase(p.key, { start: e.target.value })} />
-                  <input
-                    type="date"
-                    className={inputCls}
-                    min={p.start || undefined}
-                    value={p.end}
-                    onChange={e => setPhase(p.key, { end: e.target.value })}
-                  />
+                  {isGoLivePhase(p) ? (
+                    // Go-live is one day (the release date): start = end
+                    <input
+                      type="date"
+                      title="Go-live / release date"
+                      className={clsx(inputCls, 'col-span-2')}
+                      value={p.end || p.start}
+                      onChange={e => setPhase(p.key, { start: e.target.value, end: e.target.value })}
+                    />
+                  ) : (
+                    <>
+                      <input type="date" className={inputCls} value={p.start} onChange={e => setPhase(p.key, { start: e.target.value })} />
+                      <input
+                        type="date"
+                        className={inputCls}
+                        min={p.start || undefined}
+                        value={p.end}
+                        onChange={e => setPhase(p.key, { end: e.target.value })}
+                      />
+                    </>
+                  )}
                   <input
                     type="number"
                     min={0}
