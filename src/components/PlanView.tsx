@@ -1,4 +1,4 @@
-import { Fragment, createContext, useContext, useLayoutEffect, useMemo, useRef, useState, type DragEvent, type ReactNode } from 'react';
+import { createContext, useContext, useLayoutEffect, useMemo, useRef, useState, type DragEvent, type ReactNode } from 'react';
 import { ChevronDown, ChevronRight, Check, AlertTriangle, GripVertical, ArrowUp, ArrowDown, Plus, Pencil, Presentation } from 'lucide-react';
 import { addDays, differenceInCalendarDays, format, isSameDay, isValid, parseISO, startOfDay } from 'date-fns';
 import clsx from 'clsx';
@@ -45,6 +45,32 @@ interface Props {
   /** Drag & drop a phase before / after / inside another phase of the same project. */
   onPhaseMoveTo?: (release: ReleaseData, phaseId: number, targetId: number, place: 'before' | 'after' | 'inside') => void;
 }
+
+// --- Sticky section headers ---
+// The table header, each project row and each phase row stick to the top while their rows scroll
+// underneath. Their (variable, wrapping) heights are kept in CSS variables so the next level knows
+// where to stick: --hdr-h (table header), --proj-h (project row), --ph0-h (top-level phase row).
+
+const observed = new WeakSet<Element>();
+/** Keeps CSS variable `name` on `target(el)` equal to `el`'s height. */
+function trackHeight(el: HTMLElement | null, name: string, target: (el: HTMLElement) => HTMLElement | null) {
+  if (!el || observed.has(el)) return;
+  observed.add(el);
+  const ro = new ResizeObserver(() => {
+    if (!el.isConnected) return ro.disconnect();
+    target(el)?.style.setProperty(name, `${el.offsetHeight}px`);
+  });
+  ro.observe(el);
+}
+/**
+ * Weekend / holiday stripes and the today line as one CSS background, for the opaque sticky rows
+ * (project and phase rows) that would otherwise hide the shared stripes layer behind them.
+ */
+const TimelineBgContext = createContext<string | undefined>(undefined);
+
+const STICKY_PROJECT = 'calc(var(--hdr-h, 70px))';
+const STICKY_PHASE = 'calc(var(--hdr-h, 70px) + var(--proj-h, 41px))';
+const STICKY_SUB = 'calc(var(--hdr-h, 70px) + var(--proj-h, 41px) + var(--ph0-h, 41px))';
 
 // --- Dragging phases (within a project) ---
 
@@ -239,6 +265,16 @@ export function PlanView({
   const timelineW = days.length * DAY;
   const x = (date: Date) => differenceInCalendarDays(date, startDate) * DAY;
   const todayX = x(today);
+  const timelineBg = useMemo(() => {
+    const stops: string[] = [];
+    const off = 'rgba(226,232,240,0.8)';
+    days.forEach((day, i) => {
+      if (isNonWorkingDay(day)) stops.push(`transparent ${i * DAY}px`, `${off} ${i * DAY}px`, `${off} ${(i + 1) * DAY}px`, `transparent ${(i + 1) * DAY}px`);
+    });
+    const line = todayX + DAY / 2 - 1;
+    const todayLine = `linear-gradient(to right, transparent ${line}px, #ef4444 ${line}px, #ef4444 ${line + 2}px, transparent ${line + 2}px)`;
+    return stops.length ? `${todayLine}, linear-gradient(to right, ${stops.join(', ')})` : todayLine;
+  }, [days, todayX]);
 
   // Open with today near the left edge of the timeline
   const scroller = useRef<HTMLDivElement>(null);
@@ -300,12 +336,16 @@ export function PlanView({
         </div>
       </div>
 
+      <TimelineBgContext.Provider value={timelineBg}>
       <ItemDnDContext.Provider value={dnd}>
       <PhaseDnDContext.Provider value={phaseDnd}>
       <div ref={scroller} className="flex-1 min-h-0 overflow-auto">
         <div className="relative" style={{ width: `calc(${LEFT_W} + ${timelineW}px)` }}>
           {/* Header */}
-          <div className="sticky top-0 z-30 flex bg-white border-b-2 border-gray-300 shadow-sm">
+          <div
+            ref={el => trackHeight(el, '--hdr-h', e => e.parentElement)}
+            className="sticky top-0 z-30 flex bg-white border-b-2 border-gray-300 shadow-sm"
+          >
             <div
               className={clsx(COLS, 'sticky left-0 z-40 bg-gray-100 border-r-2 border-gray-300 items-end text-xs font-semibold text-gray-700')}
               style={{ width: LEFT_W }}
@@ -420,6 +460,7 @@ export function PlanView({
 
       </PhaseDnDContext.Provider>
       </ItemDnDContext.Provider>
+      </TimelineBgContext.Provider>
 
       {exporting && <ExportDialog project={exporting} onClose={() => setExporting(null)} />}
 
@@ -506,6 +547,7 @@ function ProjectBlock({
   /** Parent phase whose "new sub-phase" field is open. */
   const [addingSub, setAddingSub] = useState<number | null>(null);
   const items = project.actionItems ?? [];
+  const timelineBg = useContext(TimelineBgContext);
   const phaseIds = new Set(project.phases.map(p => String(p.id)));
   const otherItems = items.filter(a => !a.phase || !phaseIds.has(a.phase));
   const overdue = isOverdue(project);
@@ -552,12 +594,15 @@ function ProjectBlock({
     const folded = collapsedPhases.has(phase.id);
     const expand = () => folded && onTogglePhase(phase.id);
     return (
-      <Fragment key={phase.id}>
+      // A block per phase so its sticky row stays inside its own section
+      <div key={phase.id}>
         <PhaseLine
           project={project}
           phase={phase}
           num={label}
           depth={depth}
+          stickyTop={depth === 0 ? STICKY_PHASE : STICKY_SUB}
+          rowRef={depth === 0 ? el => trackHeight(el, '--ph0-h', e => e.parentElement) : undefined}
           fold={
             kids.length || phaseItems.length
               ? { folded, hidden: kids.length + phaseItems.length, onToggle: () => onTogglePhase(phase.id) }
@@ -605,7 +650,7 @@ function ProjectBlock({
           ))}
         {!folded && kids.map((c, j) => renderPhase(c, `${label}.${j + 1}`, depth + 1))}
         {addingSub === phase.id && onPhaseAdd && (
-          <div className="flex border-b border-gray-200 min-h-9">
+          <div className="relative z-[2] flex border-b border-gray-200 min-h-9">
             <div
               className={clsx(COLS, 'sticky left-0 z-[25] py-1 shadow-[0_1px_0_#e5e7eb,0_-1px_0_#e5e7eb] bg-white border-r-2 border-gray-300 items-center')}
               style={{ width: LEFT_W }}
@@ -624,7 +669,7 @@ function ProjectBlock({
             <div style={{ width: timelineW }} />
           </div>
         )}
-      </Fragment>
+      </div>
     );
   };
 
@@ -674,7 +719,11 @@ function ProjectBlock({
       )}
     >
       {/* Project header row */}
-      <div className={clsx('flex border-y border-violet-200 bg-violet-50 group/proj', ROW)}>
+      <div
+        ref={el => trackHeight(el, '--proj-h', e => e.parentElement)}
+        className={clsx('sticky z-[22] flex border-y border-violet-200 bg-violet-50 group/proj', ROW)}
+        style={{ top: STICKY_PROJECT }}
+      >
         <div className={clsx(COLS, 'sticky left-0 z-[25] py-1 shadow-[0_1px_0_#e5e7eb,0_-1px_0_#e5e7eb] bg-violet-100 border-r-2 border-gray-300 items-center')} style={{ width: LEFT_W }}>
           <span className="flex items-center gap-0.5 pl-1 font-bold text-violet-900 tabular-nums">
             {move && (
@@ -765,7 +814,7 @@ function ProjectBlock({
           {/* Work days of the whole project = sum of its phases (same as the detail modal) */}
           <span className="px-2 text-center tabular-nums font-bold">{projectWorkDays(project) || '–'}</span>
         </div>
-        <div className="relative" style={{ width: timelineW }}>
+        <div className="relative" style={{ width: timelineW, backgroundImage: timelineBg }}>
           {first && last && (
             <div
               className="absolute top-1/2 -translate-y-1/2 z-[2] h-2.5 rounded-full bg-violet-300"
@@ -779,6 +828,7 @@ function ProjectBlock({
               items={g.items}
               timelineStartDate={startDate}
               dayWidth={DAY}
+              hideDate
               onClick={collapsed ? onToggle : undefined}
             />
           ))}
@@ -803,7 +853,7 @@ function ProjectBlock({
         <>
           {topPhases.map((phase, k) => renderPhase(phase, `${num}.${k + 1}`, 0))}
           {onPhaseAdd && (
-            <div className="flex border-b border-gray-200 min-h-9">
+            <div className="relative z-[2] flex border-b border-gray-200 min-h-9">
               <div
                 className={clsx(COLS, 'sticky left-0 z-[25] py-1 shadow-[0_1px_0_#e5e7eb,0_-1px_0_#e5e7eb] bg-white border-r-2 border-gray-300 items-center')}
                 style={{ width: LEFT_W }}
@@ -833,7 +883,7 @@ function ProjectBlock({
           )}
           {(otherItems.length > 0 || onActionItemsChange) && (
             <>
-              <div className={clsx('flex border-b border-gray-200 bg-gray-50 min-h-9', noPhaseDrop.className)} {...noPhaseDrop.props}>
+              <div className={clsx('relative z-[2] flex border-b border-gray-200 bg-gray-50 min-h-9', noPhaseDrop.className)} {...noPhaseDrop.props}>
                 <div
                   className={clsx(COLS, 'sticky left-0 z-[25] py-1 shadow-[0_1px_0_#e5e7eb,0_-1px_0_#e5e7eb] bg-gray-50 border-r-2 border-gray-300 items-center text-sm font-semibold text-gray-600')}
                   style={{ width: LEFT_W }}
@@ -881,6 +931,8 @@ function PhaseLine({
   phase,
   num,
   depth = 0,
+  stickyTop,
+  rowRef,
   fold,
   hasChildren = false,
   workDays: totalDays,
@@ -896,6 +948,9 @@ function PhaseLine({
   phase: ProjectPhase;
   num: string;
   depth?: number;
+  /** Sticks the row at this offset from the top while its section scrolls. */
+  stickyTop?: string;
+  rowRef?: (el: HTMLDivElement | null) => void;
   /** Present when the phase has sub-phases or action items to show / hide. */
   fold?: { folded: boolean; hidden: number; onToggle: () => void };
   /** Dates come from the sub-phases: bar is read-only. */
@@ -912,6 +967,7 @@ function PhaseLine({
   const dnd = useContext(ItemDnDContext);
   const drop = useItemDrop(`phase:${phase.id}`, false, () => dnd?.dragId && onDropItem?.(dnd.dragId));
   const goLive = isGoLivePhase(phase);
+  const timelineBg = useContext(TimelineBgContext);
 
   // Phase drag & drop: top/bottom of a row = before/after it, middle of a top-level phase = become its sub-phase
   const pdnd = useContext(PhaseDnDContext);
@@ -950,10 +1006,13 @@ function PhaseLine({
   const editBar = onPhaseChange && !hasChildren;
   return (
     <div
+      ref={rowRef}
+      style={stickyTop ? { top: stickyTop } : undefined}
       className={clsx(
         'flex border-b border-gray-200 group/row',
         ROW,
-        goLive && 'bg-emerald-50/50',
+        stickyTop && (depth ? 'sticky z-[20]' : 'sticky z-[21]'),
+        goLive ? 'bg-emerald-50' : 'bg-white',
         onDropItem && drop.className,
         phaseDropClass,
         pd?.phaseId === phase.id && 'opacity-40'
@@ -1040,7 +1099,7 @@ function PhaseLine({
       </div>
       <div
         className={clsx('relative', canCreate && 'cursor-copy hover:bg-gray-100/70')}
-        style={{ width: timelineW }}
+        style={{ width: timelineW, backgroundImage: timelineBg }}
         title={canCreate ? (goLive ? 'Click a day to plant the Go-live flag' : `Click to add ${phase.name} dates`) : undefined}
         onClick={
           canCreate
@@ -1101,7 +1160,7 @@ function ItemLine({
   const late = !item.done && !!due && due < today;
   return (
     <div
-      className={clsx('flex border-b border-gray-100 min-h-9 group/row', dnd?.dragId === item.id && 'opacity-40', onDropItem && drop.className)}
+      className={clsx('relative z-[2] flex border-b border-gray-100 min-h-9 group/row', dnd?.dragId === item.id && 'opacity-40', onDropItem && drop.className)}
       {...(onDropItem ? drop.props : {})}
     >
       <div
@@ -1223,7 +1282,7 @@ function NewItemLine({
   const bad = !!start && !!due && start > due;
   return (
     <form
-      className="flex border-b border-blue-200 bg-blue-50/60"
+      className="relative z-[2] flex border-b border-blue-200 bg-blue-50/60"
       onSubmit={e => {
         e.preventDefault();
         if (text.trim() && !bad) onSave({ text: text.trim(), owner: owner.trim(), start, due: due || start });
