@@ -3,7 +3,7 @@ import { getGanttTimelineRange, sortGanttReleases, PUBLIC_HOLIDAYS_2026 } from '
 import { GanttTimelineHeader } from './GanttTimelineHeader';
 import { GanttProjectRow } from './GanttProjectRow';
 import type { ActionItem, ReleaseData } from '../types';
-import type { PhaseKey } from '../utils';
+import type { NewPhase } from '../api';
 import type { StatusOption } from '../api';
 import { differenceInCalendarDays, format } from 'date-fns';
 import clsx from 'clsx';
@@ -11,7 +11,10 @@ import clsx from 'clsx';
 interface GanttChartProps {
   data: ReleaseData[];
   onProjectClick?: (release: ReleaseData) => void;
-  onPhaseChange?: (release: ReleaseData, phase: PhaseKey, start: string, end: string) => void;
+  onPhaseChange?: (release: ReleaseData, phaseId: number, patch: Partial<NewPhase>) => void;
+  onPhaseAdd?: (release: ReleaseData, name: string) => void;
+  onPhaseDelete?: (release: ReleaseData, phaseId: number) => void;
+  onPhaseMove?: (release: ReleaseData, phaseId: number, dir: -1 | 1) => void;
   onReleaseDateChange?: (release: ReleaseData, date: string) => void;
   onDelete?: (release: ReleaseData) => void;
   statusOptions?: StatusOption[];
@@ -27,7 +30,7 @@ const DEFAULT_LEFT_COL = 440;
 const MIN_LEFT_COL = 280;
 const MAX_LEFT_COL = 800;
 
-export function GanttChart({ data, onProjectClick, onPhaseChange, onReleaseDateChange, onDelete, statusOptions, onStatusChange, onNameChange, onReorder, onActionItemsChange, ownerSuggestions }: GanttChartProps) {
+export function GanttChart({ data, onProjectClick, onPhaseChange, onPhaseAdd, onPhaseDelete, onPhaseMove, onReleaseDateChange, onDelete, statusOptions, onStatusChange, onNameChange, onReorder, onActionItemsChange, ownerSuggestions }: GanttChartProps) {
   const scrollContainerRef = useRef<HTMLDivElement>(null);
 
   const { startDate, endDate } = useMemo(() => getGanttTimelineRange(data), [data]);
@@ -138,6 +141,9 @@ export function GanttChart({ data, onProjectClick, onPhaseChange, onReleaseDateC
                 dayWidth={DAY_WIDTH} 
                 onProjectClick={onProjectClick}
                 onPhaseChange={onPhaseChange}
+                onPhaseAdd={onPhaseAdd}
+                onPhaseDelete={onPhaseDelete}
+                onPhaseMove={onPhaseMove}
                 onReleaseDateChange={onReleaseDateChange}
                 onDelete={onDelete}
                 statusOptions={statusOptions}

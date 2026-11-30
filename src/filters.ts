@@ -1,6 +1,6 @@
 import { parseISO, isValid, endOfDay } from 'date-fns';
 import type { ReleaseData } from './types';
-import { PHASES, TYPE_OPTIONS, getProjectSpan, isOverdue } from './utils';
+import { TYPE_OPTIONS, getProjectSpan, isOverdue } from './utils';
 
 export interface FilterState {
   search: string;
@@ -33,7 +33,7 @@ export const DEFAULT_FILTERS: FilterState = {
 
 const uniq = (xs: (string | undefined)[]) => Array.from(new Set(xs.map(x => x?.trim()).filter((x): x is string => !!x)));
 
-export const projectOwners = (r: ReleaseData) => uniq(PHASES.map(p => r[`${p.key}Owner`]));
+export const projectOwners = (r: ReleaseData) => uniq(r.phases.map(p => p.owner));
 
 export function getFilterOptions(data: ReleaseData[], statusMaster: string[] = []) {
   return {

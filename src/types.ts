@@ -1,32 +1,35 @@
+export interface ProjectPhase {
+  id: number;
+  projectId: number;
+  name: string;
+  /** Key into PHASE_COLORS (utils.ts). */
+  color: string;
+  owner: string;
+  /** yyyy-MM-dd, may be empty */
+  start: string;
+  end: string;
+  md: number;
+  /** When true, md is always the working days between start and end. */
+  autoMd: boolean;
+  position: number;
+}
+
 export interface ReleaseData {
   id: number;
   releaseDate: string;
   name: string;
   type: string;
   status: string;
+  gallery?: string;
+  /** Manual display order; empty = after ordered rows, by id. */
+  sortOrder?: number | string;
+  /** The project's own phases, in display order. */
+  phases: ProjectPhase[];
+  /** Derived from phases in the app (sum of MD / earliest start / latest end) — not stored. */
   totalMd: number;
   firstWorkDate: string;
   lastWorkDate: string;
-  reqOwner: string;
-  reqStart: string;
-  reqEnd: string;
-  reqMd: number;
-  designOwner: string;
-  designStart: string;
-  designEnd: string;
-  designMd: number;
-  devOwner: string;
-  devStart: string;
-  devEnd: string;
-  devMd: number;
-  testUatOwner: string;
-  testUatStart: string;
-  testUatEnd: string;
-  testUatMd: number;
-  gallery?: string;
-  /** Manual display order from the "sortOrder" column; empty = after ordered rows, by id. */
-  sortOrder?: number | string;
-  /** Attached in the app from the "actionItems" tab — never sent to the manday tab. */
+  /** Attached in the app from the action_items table. */
   actionItems?: ActionItem[];
 }
 
@@ -37,7 +40,7 @@ export interface ActionItem {
   /** yyyy-MM-dd, may be empty */
   due: string;
   done: boolean;
-  /** PhaseKey ('req' | 'design' | 'dev' | 'testUat') or '' for items not tied to a phase. */
+  /** project_phases.id as a string, or '' for items not tied to a phase. */
   phase?: string;
 }
 

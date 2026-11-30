@@ -1,5 +1,5 @@
 import { parseISO, min, max, isValid, startOfMonth, endOfMonth, isAfter, addMonths, addDays, format } from 'date-fns';
-import type { ReleaseData } from './types';
+import type { ProjectPhase, ReleaseData } from './types';
 
 export function formatMD(md: any): string {
   if (md === undefined || md === null) return '0.0';
@@ -48,10 +48,6 @@ export function countWorkingDays(start?: string, end?: string): number {
   return n;
 }
 
-/** Sum of the four phase mandays, rounded to 2 decimals. */
-export const sumPhaseMd = (r: Pick<ReleaseData, 'reqMd' | 'designMd' | 'devMd' | 'testUatMd'>) =>
-  Math.round(((Number(r.reqMd) || 0) + (Number(r.designMd) || 0) + (Number(r.devMd) || 0) + (Number(r.testUatMd) || 0)) * 100) / 100;
-
 export function getGanttTimelineRange(data: ReleaseData[]) {
   const allDates: Date[] = [];
   
@@ -60,15 +56,10 @@ export function getGanttTimelineRange(data: ReleaseData[]) {
     if (r.lastWorkDate) allDates.push(parseISO(r.lastWorkDate));
     if (r.releaseDate) allDates.push(parseISO(r.releaseDate));
     
-    // Fallbacks just in case
-    if (r.reqStart) allDates.push(parseISO(r.reqStart));
-    if (r.reqEnd) allDates.push(parseISO(r.reqEnd));
-    if (r.designStart) allDates.push(parseISO(r.designStart));
-    if (r.designEnd) allDates.push(parseISO(r.designEnd));
-    if (r.devStart) allDates.push(parseISO(r.devStart));
-    if (r.devEnd) allDates.push(parseISO(r.devEnd));
-    if (r.testUatStart) allDates.push(parseISO(r.testUatStart));
-    if (r.testUatEnd) allDates.push(parseISO(r.testUatEnd));
+    r.phases.forEach(p => {
+      if (p.start) allDates.push(parseISO(p.start));
+      if (p.end) allDates.push(parseISO(p.end));
+    });
     // Keep action-item markers on the chart
     r.actionItems?.forEach(a => a.due && allDates.push(parseISO(a.due)));
   });
@@ -110,13 +101,37 @@ export function checkDateConflicts(release: ReleaseData) {
 
 // --- Project editing helpers ---
 
-export type PhaseKey = 'req' | 'design' | 'dev' | 'testUat';
+/** Phase colour palette. Keys are stored in project_phases.color; class names are literal so Tailwind keeps them. */
+export const PHASE_COLORS: Record<string, { label: string; bg: string; hex: string }> = {
+  purple: { label: 'Purple', bg: 'bg-purple-500', hex: '#a855f7' },
+  blue: { label: 'Blue', bg: 'bg-blue-500', hex: '#3b82f6' },
+  orange: { label: 'Orange', bg: 'bg-orange-500', hex: '#f97316' },
+  green: { label: 'Green', bg: 'bg-green-500', hex: '#22c55e' },
+  teal: { label: 'Teal', bg: 'bg-teal-500', hex: '#14b8a6' },
+  pink: { label: 'Pink', bg: 'bg-pink-500', hex: '#ec4899' },
+  amber: { label: 'Amber', bg: 'bg-amber-500', hex: '#f59e0b' },
+  cyan: { label: 'Cyan', bg: 'bg-cyan-500', hex: '#06b6d4' },
+  red: { label: 'Red', bg: 'bg-red-500', hex: '#ef4444' },
+  slate: { label: 'Gray', bg: 'bg-slate-500', hex: '#64748b' },
+};
 
-export const PHASES: { key: PhaseKey; label: string; colorClass: string }[] = [
-  { key: 'req', label: 'Requirement', colorClass: 'bg-purple-500' },
-  { key: 'design', label: 'Design', colorClass: 'bg-blue-500' },
-  { key: 'dev', label: 'Development', colorClass: 'bg-orange-500' },
-  { key: 'testUat', label: 'Test / UAT', colorClass: 'bg-green-500' },
+export const phaseColor = (key: string) => PHASE_COLORS[key] ?? PHASE_COLORS.slate;
+
+/** Next palette colour not yet used by the project (cycles when all are taken). */
+export function nextPhaseColor(phases: Pick<ProjectPhase, 'color'>[]): string {
+  const keys = Object.keys(PHASE_COLORS);
+  return keys.find(k => !phases.some(p => p.color === k)) ?? keys[phases.length % keys.length];
+}
+
+export type PhaseTemplate = Pick<ProjectPhase, 'name' | 'color' | 'autoMd'>;
+
+/** Phases a new project starts with; each project can add, rename or remove them afterwards. */
+export const DEFAULT_PHASES: PhaseTemplate[] = [
+  { name: 'Requirement', color: 'purple', autoMd: false },
+  { name: 'Design', color: 'blue', autoMd: false },
+  { name: 'Development', color: 'orange', autoMd: true },
+  { name: 'Test / UAT', color: 'green', autoMd: false },
+  { name: 'Go-live', color: 'teal', autoMd: false },
 ];
 
 export const TYPE_OPTIONS = ['Feature', 'Improvement', 'Bug Fix'];
@@ -141,22 +156,32 @@ function validDate(s?: string): Date | null {
   return isValid(d) ? d : null;
 }
 
-/** First/last work date derived from the phase dates (used to refresh the summary bar after a drag). */
-export function deriveWorkSpan(r: ReleaseData): { firstWorkDate: string; lastWorkDate: string } {
-  const starts = PHASES.map(p => validDate(r[`${p.key}Start`])).filter((d): d is Date => !!d);
-  const ends = PHASES.map(p => validDate(r[`${p.key}End`])).filter((d): d is Date => !!d);
+/** First/last work date derived from the phase dates. Empty when no phase has dates. */
+export function deriveWorkSpan(phases: Pick<ProjectPhase, 'start' | 'end'>[]): { firstWorkDate: string; lastWorkDate: string } {
+  const starts = phases.map(p => validDate(p.start)).filter((d): d is Date => !!d);
+  const ends = phases.map(p => validDate(p.end)).filter((d): d is Date => !!d);
   return {
-    // Empty when every phase has been cleared, so the summary bar disappears too.
     firstWorkDate: starts.length ? toISODate(min(starts)) : '',
     lastWorkDate: ends.length ? toISODate(max(ends)) : '',
   };
+}
+
+/** MD of a phase: working days for auto-MD phases with both dates, otherwise the stored value. */
+export const phaseMd = (p: Pick<ProjectPhase, 'start' | 'end' | 'md' | 'autoMd'>) =>
+  p.autoMd && p.start && p.end ? countWorkingDays(p.start, p.end) : Number(p.md) || 0;
+
+/** Fills in each phase's effective MD and the project's totalMd / firstWorkDate / lastWorkDate. */
+export function withDerivedTotals<T extends ReleaseData>(r: T): T {
+  const phases = r.phases.map(p => ({ ...p, md: phaseMd(p) }));
+  const totalMd = Math.round(phases.reduce((sum, p) => sum + p.md, 0) * 100) / 100;
+  return { ...r, phases, totalMd, ...deriveWorkSpan(phases) };
 }
 
 /** Earliest and latest date a project touches, for date-range filtering. */
 export function getProjectSpan(r: ReleaseData): { start: Date; end: Date } | null {
   const dates = [
     r.firstWorkDate, r.lastWorkDate, r.releaseDate,
-    ...PHASES.flatMap(p => [r[`${p.key}Start`], r[`${p.key}End`]]),
+    ...r.phases.flatMap(p => [p.start, p.end]),
   ].map(validDate).filter((d): d is Date => !!d);
   if (!dates.length) return null;
   return { start: min(dates), end: max(dates) };
@@ -168,18 +193,6 @@ export function isOverdue(r: ReleaseData): boolean {
 }
 
 export const newActionItemId = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
-
-/**
- * Dev manday is always the working days in the dev range (no weekends / public holidays).
- * totalMd is shifted by the same difference so effort outside the 4 phases is kept.
- * Rows without both dev dates are returned unchanged.
- */
-export function withComputedDevMd<T extends ReleaseData>(r: T): T {
-  if (!r.devStart || !r.devEnd) return r;
-  const devMd = countWorkingDays(r.devStart, r.devEnd);
-  const totalMd = Math.round(((Number(r.totalMd) || 0) - (Number(r.devMd) || 0) + devMd) * 100) / 100;
-  return { ...r, devMd, totalMd };
-}
 
 /**
  * Turns a Google Drive share link into a URL an <img> can load; other URLs pass through.
